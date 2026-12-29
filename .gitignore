@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.tmp/
+.workflow/
+.smoke-*/
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.*

@@ -1,0 +1,1059 @@
+/* ==========================================================================
+   v1.3.0 流程预设可视化拖拽编排（GlobalConsole · 拼法与角色）
+   100% 基于项目 CSS 变量，自然适配浅色 / 深色主题
+   ========================================================================== */
+
+.wp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.wp-card .gc-card-title {
+  margin-bottom: 3px;
+}
+
+.wp-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 危险操作按钮（删除 / 恢复默认） */
+.wp-btn-danger {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--accent-danger) 40%, var(--border-primary));
+  color: var(--accent-danger);
+}
+
+.wp-btn-danger:hover:not(:disabled) {
+  border-color: var(--accent-danger);
+  background: color-mix(in srgb, var(--accent-danger) 8%, transparent);
+}
+
+/* 轻确认条（Reset / 删除个人配置） */
+.wp-confirm-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--accent-warning) 34%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-warning) 8%, var(--bg-secondary));
+  color: color-mix(in srgb, var(--accent-warning) 72%, var(--text-primary));
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.wp-confirm-row.danger {
+  border-color: color-mix(in srgb, var(--accent-danger) 34%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-danger) 8%, var(--bg-secondary));
+  color: color-mix(in srgb, var(--accent-danger) 72%, var(--text-primary));
+}
+
+.wp-confirm-row button {
+  padding: 2px 9px;
+  font-size: 11px;
+  border-radius: 7px;
+}
+
+/* 预设槽位切换栏 */
+.wp-slots {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wp-slots-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wp-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 4px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.wp-slot:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent-info) 45%, var(--border-primary));
+  background: var(--bg-hover);
+}
+
+.wp-slot.selected {
+  border-color: color-mix(in srgb, var(--accent-info) 60%, var(--border-primary));
+  background: color-mix(in srgb, var(--accent-info) 10%, var(--bg-primary));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-info) 35%, transparent);
+}
+
+.wp-slot.active {
+  border-color: color-mix(in srgb, var(--accent-success) 55%, var(--border-primary));
+}
+
+.wp-slot.active.selected {
+  border-color: color-mix(in srgb, var(--accent-success) 70%, var(--border-primary));
+}
+
+.wp-slot-name {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wp-slot-tag {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.wp-slot-tag.builtin {
+  color: var(--accent-info);
+  border-color: color-mix(in srgb, var(--accent-info) 35%, var(--border-subtle));
+}
+
+.wp-slot-tag.custom {
+  color: var(--accent-success);
+  border-color: color-mix(in srgb, var(--accent-success) 35%, var(--border-subtle));
+}
+
+.wp-slot-badge {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent-success);
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+.wp-slot-meta {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+/* 当前预设信息与操作栏 */
+.wp-current-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+.wp-current-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.wp-current-info strong {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.wp-hint {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.wp-current-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wp-current-actions button {
+  padding: 3px 10px;
+  font-size: 11px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
+/* 个人配置满额提示 */
+.wp-limit-tip {
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px dashed color-mix(in srgb, var(--accent-warning) 45%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-warning) 7%, var(--bg-secondary));
+  color: color-mix(in srgb, var(--accent-warning) 78%, var(--text-primary));
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+/* 另存为 / 重命名内联弹窗 */
+.wp-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--accent-info) 35%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-info) 7%, var(--bg-secondary));
+}
+
+.wp-dialog-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.wp-dialog-body {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.wp-dialog-body input {
+  flex: 1 1 200px;
+  max-width: 320px;
+  min-width: 140px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.wp-dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.wp-dialog-actions button {
+  padding: 3px 10px;
+  font-size: 11px;
+  border-radius: 8px;
+}
+
+/* 可视化拖拽编排画布 */
+.wp-canvas {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-subtle);
+  background: var(--bg-secondary);
+  scrollbar-width: thin;
+}
+
+.wp-canvas-empty {
+  flex: 1 1 auto;
+  padding: 16px 8px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.wp-arrow {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 0 1px;
+  color: var(--accent-info);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  user-select: none;
+}
+
+/* 节点卡片 */
+.wp-node {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 222px;
+  gap: 5px;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  cursor: grab;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease,
+    opacity 0.15s ease, transform 0.15s ease;
+}
+
+.wp-node:active:not(.readonly) {
+  cursor: grabbing;
+}
+
+.wp-node.readonly {
+  cursor: default;
+  background: color-mix(in srgb, var(--bg-secondary) 65%, var(--bg-primary));
+}
+
+.wp-node.step-disabled {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
+.wp-node.dragging {
+  opacity: 0.45;
+  border-style: dashed;
+  border-color: var(--accent-info);
+}
+
+.wp-node.drag-over {
+  border-color: var(--accent-info);
+  background: color-mix(in srgb, var(--accent-info) 9%, var(--bg-primary));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-info) 40%, transparent);
+  transform: translateY(-2px);
+}
+
+.wp-node.drag-over::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: -4px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--accent-info);
+  pointer-events: none;
+}
+
+/* 节点头部 */
+.wp-node-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.wp-node-index {
+  flex-shrink: 0;
+  font-family: var(--font-code);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-info);
+}
+
+.wp-node-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.wp-pattern-badge {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.wp-pattern-badge.assign,
+.wp-pattern-badge.review {
+  color: var(--accent-info);
+  border-color: color-mix(in srgb, var(--accent-info) 35%, var(--border-subtle));
+}
+
+.wp-pattern-badge.race {
+  color: var(--accent-warning);
+  border-color: color-mix(in srgb, var(--accent-warning) 35%, var(--border-subtle));
+}
+
+.wp-pattern-badge.handoff {
+  color: var(--accent-success);
+  border-color: color-mix(in srgb, var(--accent-success) 35%, var(--border-subtle));
+}
+
+.wp-pattern-badge.rework {
+  color: var(--accent-danger);
+  border-color: color-mix(in srgb, var(--accent-danger) 35%, var(--border-subtle));
+}
+
+.wp-node-drag {
+  flex-shrink: 0;
+  padding: 0 2px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: -2px;
+  cursor: grab;
+  user-select: none;
+}
+
+/* 节点字段 */
+.wp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.wp-field > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.4;
+}
+
+.wp-field input,
+.wp-field select {
+  width: 100%;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-primary);
+}
+
+.wp-field input:disabled,
+.wp-field select:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+/* 节点底部工具：← / → 上移下移、启用开关、删除节点 */
+.wp-node-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 5px;
+  margin-top: 1px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.wp-mini-btn {
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 1.65;
+  border-radius: 6px;
+}
+
+.wp-card .wp-toggle {
+  gap: 3px;
+  font-size: 10.5px;
+}
+
+.wp-node-remove {
+  margin-left: auto;
+  padding: 0 6px;
+  font-size: 10.5px;
+  line-height: 1.65;
+  border-radius: 6px;
+  background: transparent;
+  border-color: color-mix(in srgb, var(--accent-danger) 35%, var(--border-primary));
+  color: var(--accent-danger);
+}
+
+.wp-node-remove:hover:not(:disabled) {
+  border-color: var(--accent-danger);
+  background: color-mix(in srgb, var(--accent-danger) 8%, transparent);
+}
+
+/* 画布底部操作栏 */
+.wp-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.wp-foot button {
+  padding: 4px 11px;
+  font-size: 11.5px;
+  border-radius: 8px;
+}
+
+/* ==========================================================================
+   v1.6.0 全部会话 · 左主会话列表 → 右旗下流水线（GlobalConsole）
+   100% 基于项目 CSS 变量，自然适配浅色 / 深色主题
+   ========================================================================== */
+
+/* v1.5.1：顶层按 Harness 分类筛选胶囊（全部 / Antigravity / Codex / 其他） */
+.gc-harness-filter {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gc-harness-filter-pill {
+  padding: 2px 9px;
+  font-size: 11px;
+  line-height: 1.5;
+  font-weight: 600;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.gc-harness-filter-pill:hover {
+  color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--accent-info) 45%, var(--border-primary));
+  background: var(--bg-hover);
+}
+
+.gc-harness-filter-pill.active {
+  border-color: color-mix(in srgb, var(--accent-info) 55%, var(--border-primary));
+  background: color-mix(in srgb, var(--accent-info) 13%, var(--bg-secondary));
+  color: var(--accent-info);
+}
+
+/* v1.6.0：左栏主会话项 / 右栏标题的 Harness 宿主徽章（独立流水线用中性灰徽章） */
+.gc-session-item-top .gc-host-badge,
+.gc-session-pane-head-main .gc-host-badge {
+  margin-top: 1px;
+  font-size: 10px;
+}
+
+.gc-host-badge.standalone {
+  border-color: var(--border-subtle);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+
+/* v1.5.1：主会话头部紧凑等宽 Harness 短 ID 药丸（hover 完整 ID，点击复制） */
+.gc-host-session-id {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px dashed color-mix(in srgb, var(--accent-info) 32%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-info) 6%, var(--bg-secondary));
+  color: var(--text-secondary);
+  font-family: var(--font-code, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: 9.5px;
+  line-height: 1.7;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.gc-host-session-id:hover,
+.gc-host-session-id:focus-visible {
+  border-color: var(--accent-info);
+  border-style: solid;
+  color: var(--accent-info);
+  outline: none;
+}
+
+.gc-current-session-tag {
+  flex-shrink: 0;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent-success) 42%, transparent);
+  background: color-mix(in srgb, var(--accent-success) 11%, transparent);
+  color: var(--accent-success);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   v1.6.0 全部会话 · 左主会话列表 → 右旗下流水线（主从两栏）
+   100% 基于项目 CSS 变量，自然适配浅色 / 深色主题
+   ========================================================================== */
+
+/* 首页顶部仅保留 2 个统一口径指标：主会话数 / 运行中会话 */
+.gc-kpi-row.gc-kpi-row-two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* 主从两栏：左主会话列表（约 36%~40%） + 右旗下流水线 */
+.gc-sessions-split {
+  display: grid;
+  grid-template-columns: minmax(250px, 38%) minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.gc-session-list-pane,
+.gc-session-detail-pane {
+  min-width: 0;
+}
+
+.gc-session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* 左栏单条主会话：Harness 徽章 + 主会话真实名称（最多 2 行自然换行） */
+.gc-session-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.gc-session-item:hover {
+  border-color: color-mix(in srgb, var(--accent-info) 42%, var(--border-primary));
+  background: var(--bg-hover);
+}
+
+.gc-session-item:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent-info) 60%, var(--border-primary));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-info) 28%, transparent);
+}
+
+.gc-session-item.selected {
+  border-color: color-mix(in srgb, var(--accent-info) 62%, var(--border-primary));
+  background: color-mix(in srgb, var(--accent-info) 10%, var(--bg-primary));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-info) 32%, transparent);
+}
+
+.gc-session-item.current-session {
+  border-color: color-mix(in srgb, var(--accent-success) 44%, var(--border-subtle));
+}
+
+.gc-session-item.selected.current-session {
+  border-color: color-mix(in srgb, var(--accent-info) 55%, var(--accent-success));
+}
+
+.gc-session-item-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gc-session-item-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.gc-session-item-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.gc-session-item-sub > span {
+  white-space: nowrap;
+}
+
+.gc-session-item-count {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.gc-session-item-updated {
+  margin-left: auto;
+}
+
+.gc-session-running-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent-info);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.gc-session-running-dot > i {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-info);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-info) 18%, transparent);
+}
+
+/* 右栏：仅显示当前选中主会话的顶层信息与旗下全部流水线 */
+.gc-session-detail-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+}
+
+.gc-session-pane-head {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.gc-session-pane-head-main {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+  min-width: 0;
+}
+
+.gc-session-pane-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.gc-session-pane-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.gc-session-pane-id {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  font-size: 10px;
+  color: var(--text-secondary);
+  opacity: 0.9;
+}
+
+.gc-pipeline-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 右栏单条流水线：把空间还给完整标题，列表不再堆砌测评/磁盘/占比列 */
+.gc-pipeline-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 2px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.gc-pipeline-list > .gc-pipeline-item:first-child {
+  border-top: none;
+}
+
+.gc-pipeline-item.gc-row-orphan {
+  background: color-mix(in srgb, var(--accent-danger) 5%, transparent);
+}
+
+.gc-pipeline-item > .gc-tree-status-dot {
+  flex-shrink: 0;
+  margin-top: 4px;
+}
+
+.gc-pipeline-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gc-pipeline-item-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.gc-pipeline-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.gc-pipeline-item-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.gc-pipeline-item-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.gc-pipeline-item-actions button {
+  padding: 2px 8px;
+  font-size: 10.5px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+
+.gc-pipeline-item-actions .gc-open-workspace {
+  border-color: color-mix(in srgb, var(--accent-success) 38%, var(--border-primary));
+  background: color-mix(in srgb, var(--accent-success) 10%, var(--bg-primary));
+  color: var(--accent-success);
+  font-weight: 700;
+}
+
+.gc-pipeline-item-actions .gc-open-workspace:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-success) 16%, var(--bg-primary));
+  border-color: var(--accent-success);
+}
+
+/* 流水线状态圆点与档位 chip */
+.gc-tree-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+}
+
+.gc-tree-status-dot.status-running {
+  background: var(--accent-info);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-info) 18%, transparent);
+}
+
+.gc-tree-status-dot.status-completed {
+  background: var(--accent-success);
+}
+
+.gc-tree-status-dot.status-failed {
+  background: var(--accent-danger);
+}
+
+.gc-tree-status-dot.status-paused {
+  background: var(--accent-warning);
+}
+
+.gc-tree-chip {
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+/* v1.6.1：状态点 / 徽标新增 tone（待收口 idle / 已归档 archived） */
+.gc-tree-status-dot.status-idle {
+  background: var(--text-secondary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--text-secondary) 16%, transparent);
+}
+
+.gc-tree-status-dot.status-archived {
+  background: color-mix(in srgb, var(--text-secondary) 55%, transparent);
+}
+
+.badge.status-archived {
+  color: var(--text-secondary);
+  border-color: var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+/* v1.6.1：右侧主会话头部工具区（短 ID 药丸 + 定向清理控件），允许窄屏优雅换行 */
+.gc-session-pane-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.gc-session-pane-head-row .gc-session-pane-head-main {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.gc-session-pane-head-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+}
+
+.gc-session-cleanup-select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.gc-session-cleanup-btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-color: color-mix(in srgb, var(--accent-warning) 42%, var(--border-primary));
+  color: color-mix(in srgb, var(--accent-warning) 78%, var(--text-primary));
+}
+
+.gc-session-cleanup-btn:hover:not(:disabled) {
+  border-color: var(--accent-warning);
+  background: color-mix(in srgb, var(--accent-warning) 10%, transparent);
+}
+
+.gc-session-cleanup-confirm {
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.gc-session-cleanup-confirm button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 合并后的「发现新版 · 刷新」按钮：柔和醒目 */
+.gc-header-actions .version-update-pill {
+  border-radius: 999px;
+}
+
+/* 窄屏（<760px）：主从两栏平滑转为上下堆叠 */
+@media (max-width: 759px) {
+  .gc-sessions-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gc-session-item-updated {
+    margin-left: 0;
+  }
+
+  .gc-pipeline-item {
+    flex-wrap: wrap;
+  }
+
+  .gc-pipeline-item-actions {
+    width: 100%;
+    justify-content: flex-start;
+    padding-left: 16px;
+  }
+
+  .gc-session-pane-head-tools {
+    margin-left: 0;
+  }
+}

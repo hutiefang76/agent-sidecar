@@ -1,0 +1,23 @@
+{
+  "agent-sidecar-governance": {
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./bin/hook.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./bin/hook.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}
