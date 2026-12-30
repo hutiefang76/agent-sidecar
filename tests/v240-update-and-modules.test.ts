@@ -29,9 +29,9 @@ import * as agentExecutorModule from '../src/core/orchestrator/agent-executor.js
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/* ------------------ 测试 1：v2.4.0 版本号一致性 ------------------ */
+/* ------------------ 测试 1：v2.4.1 版本号一致性 ------------------ */
 
-test('1. APP_VERSION === 2.4.0 且与 package.json、plugin/plugin.json 一致', () => {
+test('1. APP_VERSION === 2.4.1 且与 package.json、plugin/plugin.json 一致', () => {
   const pkg = JSON.parse(
     fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'),
   ) as { version: string };
@@ -39,9 +39,9 @@ test('1. APP_VERSION === 2.4.0 且与 package.json、plugin/plugin.json 一致',
     fs.readFileSync(path.join(ROOT_DIR, 'plugin', 'plugin.json'), 'utf8'),
   ) as { version: string };
 
-  assert.equal(APP_VERSION, '2.4.0');
-  assert.equal(pkg.version, '2.4.0');
-  assert.equal(plugin.version, '2.4.0');
+  assert.equal(APP_VERSION, '2.4.1');
+  assert.equal(pkg.version, '2.4.1');
+  assert.equal(plugin.version, '2.4.1');
   assert.equal(pkg.version, APP_VERSION);
   assert.equal(plugin.version, APP_VERSION);
 });

@@ -317,6 +317,14 @@ export function buildPipelineDag(
   if (sourceLabel) hostSubtitleParts.push(sourceLabel);
   const hostNodeTitle = resolveHostNodeTitle(pipeline, options?.hostConversationTitle);
   const hostHarness = hostHarnessLabel(pipeline.hostKind);
+  // v2.4.1：活跃流水线尚未派发任何子 Agent（或全部子 Agent 尚未开始）时，
+  // 外部主节点正在思考 / 规划，应显示「执行中」而非「未开始」；结束 / 归档后保持「执行结束」。
+  const childrenNotStarted = childAgents.every(
+    (agent) =>
+      normalizeNodeStatus(AGENT_STATUS_MAP[agent.status] ?? 'idle') === 'pending',
+  );
+  const hostNodeStatus: DagNode['status'] =
+    pipeline.status === 'active' && childrenNotStarted ? 'running' : 'completed';
   registerNode({
     id: HOST_NODE_ID,
     kind: 'external_host',
@@ -324,7 +332,7 @@ export function buildPipelineDag(
     ...(hostSubtitleParts.length > 0
       ? { subtitle: hostSubtitleParts.join(' · ') }
       : { subtitle: '主会话（尚未记录消耗）' }),
-    status: 'completed',
+    status: hostNodeStatus,
     harness: hostHarness,
     isVirtual: true,
     ...(hostTokens > 0 ? { tokens: hostTokens } : {}),
@@ -807,10 +815,17 @@ export function buildPipelineDag(
   for (const node of nodes) {
     if (node.kind === 'gate') {
       node.canonicalStatus = 'completed';
-    } else if (
-      node.kind === 'external_host' ||
-      (node.kind === 'internal_boss' && node.isVirtual === true)
-    ) {
+    } else if (node.kind === 'external_host') {
+      // v2.4.1：完成 / 归档的流水线外部主节点保持「执行结束」；
+      // 活跃且尚无已开始子节点时为「执行中」，其余沿用子节点聚合状态
+      if (pipeline.status === 'completed' || pipeline.status === 'archived') {
+        node.canonicalStatus = 'completed';
+      } else if (pipeline.status === 'active' && childrenNotStarted) {
+        node.canonicalStatus = 'running';
+      } else {
+        node.canonicalStatus = aggregateStatus;
+      }
+    } else if (node.kind === 'internal_boss' && node.isVirtual === true) {
       node.canonicalStatus = aggregateStatus;
     } else {
       node.canonicalStatus = normalizeNodeStatus(node.status);

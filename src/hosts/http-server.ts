@@ -345,11 +345,12 @@ export async function startHttpBridge(
       }
 
       if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
+        const html = injectTokenMeta(loadUiHtml(), authToken);
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',
         });
-        res.end(injectTokenMeta(loadUiHtml(), authToken));
+        res.end(html);
         return;
       }
 
@@ -1040,6 +1041,11 @@ export async function startHttpBridge(
 
       sendJson(res, 404, { error: 'Not found' });
     } catch (err) {
+      // v2.4.1：已写出响应头（如根路由已 writeHead 后异常）时不得二次写头，直接收尾防止服务崩溃
+      if (res.headersSent) {
+        if (!res.writableEnded) res.end();
+        return;
+      }
       if (err instanceof HttpRequestError) {
         sendJson(res, err.statusCode, { error: err.message });
         return;

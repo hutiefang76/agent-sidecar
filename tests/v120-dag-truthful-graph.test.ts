@@ -148,18 +148,18 @@ function assertOnlyFixedKinds(nodes: Array<{ kind: string }>, label: string): vo
   }
 }
 
-/* ------------------ 测试 1：版本号统一 2.4.0 ------------------ */
+/* ------------------ 测试 1：版本号统一 2.4.1 ------------------ */
 
-test('1. APP_VERSION === 2.4.0 且与 package.json、plugin/plugin.json 一致', () => {
+test('1. APP_VERSION === 2.4.1 且与 package.json、plugin/plugin.json 一致', () => {
   const pkg = JSON.parse(
     fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
   ) as { version: string };
   const plugin = JSON.parse(
     fs.readFileSync(new URL('../plugin/plugin.json', import.meta.url), 'utf8'),
   ) as { version: string };
-  assert.equal(APP_VERSION, '2.4.0');
-  assert.equal(pkg.version, '2.4.0');
-  assert.equal(plugin.version, '2.4.0');
+  assert.equal(APP_VERSION, '2.4.1');
+  assert.equal(pkg.version, '2.4.1');
+  assert.equal(plugin.version, '2.4.1');
 });
 
 /* ------------------ 测试 2：固定 4 类节点 + 外部主直派两层图不生成 boss:internal 占位卡 ------------------ */
@@ -177,7 +177,9 @@ test('2. 固定 4 类节点：外部主直派（未激活内部主）两层图�
   assert.equal(hostNodes.length, 1, 'external_host 固定 1 个');
   assert.equal(hostNodes[0].id, 'host:external');
   assert.equal(hostNodes[0].isVirtual, true);
-  assert.equal(hostNodes[0].canonicalStatus, 'pending');
+  // v2.4.1：活跃流水线尚无任何子 Agent 时，外部主节点正在思考 / 规划，必须显示「执行中」而非「未开始」
+  assert.equal(hostNodes[0].status, 'running');
+  assert.equal(hostNodes[0].canonicalStatus, 'running');
   const bossNodes = emptyDag.nodes.filter((n) => n.kind === 'internal_boss');
   assert.equal(
     bossNodes.length,
@@ -678,5 +680,51 @@ test('5. 结论与状态分离：VERDICT: REJECT 自动落盘 reviewVerdict=reje
     assert.equal(reportDag.pendingReportNodeId, failedAgent.id);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+/* ------------------ 测试 6（v2.4.1 回归）：活跃流水线 0 子 Agent 时外部主节点显示执行中 ------------------ */
+
+test('6. v2.4.1 回归：active 且 agents=[] 的流水线 host:external.status === running；completed / archived 保持 completed', () => {
+  const activePipeline = makePipeline({ id: 'pf-v241-active-empty', status: 'active' });
+  const activeDag = buildPipelineDag(activePipeline, []);
+  const activeHost = activeDag.nodes.find((n) => n.id === 'host:external');
+  assert.ok(activeHost, 'host:external 必须存在');
+  assert.equal(
+    activeHost!.status,
+    'running',
+    'active 且 0 子 Agent 时外部主节点 status 应为 running',
+  );
+  assert.equal(
+    activeHost!.canonicalStatus,
+    'running',
+    'active 且 0 子 Agent 时外部主节点不应显示未开始',
+  );
+
+  // 子 Agent 已创建但尚未开始（queued → pending）同样应为执行中
+  const queuedAgent = makeAgent({
+    id: 'ag-v241-queued',
+    pipelineId: activePipeline.id,
+    status: 'queued',
+  });
+  const queuedDag = buildPipelineDag(activePipeline, [queuedAgent]);
+  const queuedHost = queuedDag.nodes.find((n) => n.id === 'host:external');
+  assert.ok(queuedHost, 'host:external 必须存在');
+  assert.equal(queuedHost!.status, 'running');
+  assert.equal(queuedHost!.canonicalStatus, 'running');
+
+  for (const status of ['completed', 'archived'] as const) {
+    const doneDag = buildPipelineDag(
+      makePipeline({ id: `pf-v241-${status}`, status }),
+      [],
+    );
+    const doneHost = doneDag.nodes.find((n) => n.id === 'host:external');
+    assert.ok(doneHost, 'host:external 必须存在');
+    assert.equal(
+      doneHost!.status,
+      'completed',
+      `${status} 流水线的外部主节点应保持执行结束`,
+    );
+    assert.equal(doneHost!.canonicalStatus, 'completed');
   }
 });

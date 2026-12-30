@@ -9,8 +9,9 @@
  * v2.2.2：精准故障根因分类与原始线索直出（rawClue）+ 续跑再失败自动新开干净子 Agent。
  * v2.3.0：orchestrator 拆分为 retry-policy / digest-builder / host-focus / boss-coordinator 子模块 + 历史符号与档位描述中立化统一。
  * v2.4.0：orchestrator 二期拆分 gate-runner / autonomous-loop / global-overview / agent-executor 四个领域执行模块（宿主识别精简为单一 detectCurrentHostKind）。
+ * v2.4.1：极速热修：Windows 裸 dsh.cmd 经 PATH 解析为真实路径根治启动失败 + 活跃流水线 0 子 Agent 时外部主节点显示执行中 + 根路由异常防二次写头。
  */
-export const APP_VERSION = '2.4.0';
+export const APP_VERSION = '2.4.1';
 export const APP_NAME = 'AgentSidecar';
 export const APP_ID = 'agent-sidecar';
 

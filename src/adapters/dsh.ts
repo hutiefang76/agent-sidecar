@@ -11,6 +11,7 @@ import type {
 import { createMetricsTracker, runCliProcess } from './cli-runner.js';
 import { extractUsageMetrics } from './usage-normalizer.js';
 import { resolveExecutableOnPath } from './probe.js';
+import { unwrapWindowsCmd } from './cmd-unwrap.js';
 import { asPlainRecord, normalizeCapturedModel } from '../core/naming.js';
 
 export interface DshLaunchSpec {
@@ -28,10 +29,22 @@ export function resolveDshBin(): { bin: string; prefixArgs: string[] } {
     }
     return { bin: envBin, prefixArgs: [] };
   }
-  return {
-    bin: process.platform === 'win32' ? 'dsh.cmd' : 'dsh',
-    prefixArgs: [],
-  };
+  if (process.platform === 'win32') {
+    // v2.4.1：Windows 下先解析为 PATH 中的真实完整路径；直接返回裸名 'dsh.cmd'
+    // 会让 path.win32.dirname 退化为 '.'，导致找不到同安装根目录的 DeepSeek Harness.exe
+    const resolved = resolveExecutableOnPath('dsh');
+    if (resolved) {
+      if (!/\.(?:cmd|bat|exe)$/i.test(resolved)) {
+        const cmdVariant = `${resolved}.cmd`;
+        if (fs.existsSync(cmdVariant)) {
+          return { bin: cmdVariant, prefixArgs: [] };
+        }
+      }
+      return { bin: resolved, prefixArgs: [] };
+    }
+    return { bin: 'dsh.cmd', prefixArgs: [] };
+  }
+  return { bin: 'dsh', prefixArgs: [] };
 }
 
 /** 判断路径是否存在；兼容 Electron asar 归档内部路径（普通 Node 无法直接 stat asar 内文件） */
@@ -65,7 +78,17 @@ export function resolveDshLaunch(binPath: string): DshLaunchSpec {
   if (!/\.(?:cmd|bat)$/i.test(trimmed)) {
     return { bin: trimmed, prefixArgs: [] };
   }
-  const normalized = path.win32.normalize(trimmed);
+  // v2.4.1：裸名（如 'dsh.cmd'）先经 PATH 解析为真实绝对路径，避免 dirname 退化为 '.'
+  let targetCmdPath = trimmed;
+  if (!path.win32.isAbsolute(trimmed)) {
+    const direct = resolveExecutableOnPath(trimmed);
+    const fromPath =
+      direct && /\.(?:cmd|bat)$/i.test(direct) ? direct : resolveExecutableOnPath('dsh');
+    if (fromPath && /\.(?:cmd|bat)$/i.test(fromPath)) {
+      targetCmdPath = fromPath;
+    }
+  }
+  const normalized = path.win32.normalize(targetCmdPath);
   const binDir = path.win32.dirname(normalized);
   const exePath = path.win32.resolve(binDir, '..', '..', '..', '..', 'DeepSeek Harness.exe');
   const cliJsPath = path.win32.resolve(
@@ -92,6 +115,15 @@ export function resolveDshLaunch(binPath: string): DshLaunchSpec {
       bin: exePath,
       prefixArgs: ['--expose-internals', cliJsPath],
       env: { ELECTRON_RUN_AS_NODE: '1' },
+    };
+  }
+  // v2.4.1：固定相对结构未命中时，尝试通用安全解包（同样严禁经 cmd.exe / shell: true 执行）
+  const unwrapped = unwrapWindowsCmd(normalized);
+  if (unwrapped.ok) {
+    return {
+      bin: unwrapped.bin,
+      prefixArgs: unwrapped.prefixArgs,
+      ...(unwrapped.env ? { env: unwrapped.env } : {}),
     };
   }
   throw new Error(

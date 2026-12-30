@@ -8,6 +8,8 @@ import {
   buildDshArgs,
   mapDshPermissionMode,
   parseDshOutputLine,
+  resolveDshBin,
+  resolveDshLaunch,
   type DshParseState,
 } from '../src/adapters/dsh.js';
 import type { WorkerRunCallbacks, WorkerRunRequest } from '../src/adapters/registry.js';
@@ -300,6 +302,104 @@ test(
       else process.env.PINHAOFAN_DSH_BIN = previousBin;
       if (previousRecord === undefined) delete process.env.PINHAOFAN_DSH_STUB_RECORD;
       else process.env.PINHAOFAN_DSH_STUB_RECORD = previousRecord;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+/* ------------------------------ v2.4.1 回归：Windows 裸 dsh.cmd 解析 ------------------------------ */
+
+test(
+  'v2.4.1 回归：Windows PATH 中的 dsh.cmd 可被 resolveDshBin / resolveDshLaunch 解析为 DeepSeek Harness.exe 直连启动',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pinhaofan-dsh-cmd-'));
+    const originalPath = process.env.PATH;
+    const originalNewBin = process.env.AGENT_SIDECAR_DSH_BIN;
+    const originalLegacyBin = process.env.PINHAOFAN_DSH_BIN;
+    try {
+      // 模拟真实安装布局：<root>/DeepSeek Harness.exe + <root>/resources/runtime/cli/bin/dsh.cmd
+      const exePath = path.join(root, 'DeepSeek Harness.exe');
+      fs.writeFileSync(exePath, '');
+      const resourcesDir = path.join(root, 'resources');
+      fs.mkdirSync(resourcesDir, { recursive: true });
+      // 模拟 Electron asar 归档（普通 Node 无法直接 stat asar 内文件，由 asar 兼容判定识别）
+      fs.writeFileSync(path.join(resourcesDir, 'app.asar'), '');
+      const binDir = path.join(resourcesDir, 'runtime', 'cli', 'bin');
+      fs.mkdirSync(binDir, { recursive: true });
+      const cmdPath = path.join(binDir, 'dsh.cmd');
+      fs.writeFileSync(
+        cmdPath,
+        [
+          '@echo off',
+          'setlocal',
+          'set ELECTRON_RUN_AS_NODE=1',
+          '"%~dp0..\\..\\..\\..\\DeepSeek Harness.exe" --expose-internals "%~dp0..\\..\\..\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\cli.js" %*',
+        ].join('\r\n'),
+        'utf8',
+      );
+
+      delete process.env.AGENT_SIDECAR_DSH_BIN;
+      delete process.env.PINHAOFAN_DSH_BIN;
+      process.env.PATH = `${binDir}${path.delimiter}${originalPath ?? ''}`;
+
+      const expectedCliJs = path.win32.resolve(
+        binDir,
+        '..',
+        '..',
+        '..',
+        'app.asar',
+        'dsh',
+        'node_modules',
+        '@deepseek-ai',
+        'dsh-desktop-host',
+        'lib',
+        'cli.js',
+      );
+
+      const resolved = resolveDshBin();
+      assert.equal(
+        canonicalPath(resolved.bin),
+        canonicalPath(cmdPath),
+        'resolveDshBin 应返回 PATH 中的完整 dsh.cmd 路径，而不是裸名 dsh.cmd',
+      );
+
+      const assertLaunch = (
+        launch: ReturnType<typeof resolveDshLaunch>,
+        label: string,
+      ): void => {
+        assert.equal(
+          canonicalPath(launch.bin),
+          canonicalPath(exePath),
+          `${label} 应解析到 DeepSeek Harness.exe`,
+        );
+        assert.ok(
+          launch.prefixArgs.includes('--expose-internals'),
+          `${label} 应带 --expose-internals`,
+        );
+        assert.ok(
+          launch.prefixArgs.some(
+            (arg) =>
+              /cli\.js$/i.test(arg) && canonicalPath(arg) === canonicalPath(expectedCliJs),
+          ),
+          `${label} 应指向 app.asar 内的 cli.js`,
+        );
+        assert.equal(
+          launch.env?.ELECTRON_RUN_AS_NODE,
+          '1',
+          `${label} 必须注入 ELECTRON_RUN_AS_NODE=1`,
+        );
+      };
+
+      assertLaunch(resolveDshLaunch(resolved.bin), 'resolveDshLaunch(resolveDshBin().bin)');
+      assertLaunch(resolveDshLaunch('dsh.cmd'), "resolveDshLaunch('dsh.cmd')");
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      if (originalNewBin === undefined) delete process.env.AGENT_SIDECAR_DSH_BIN;
+      else process.env.AGENT_SIDECAR_DSH_BIN = originalNewBin;
+      if (originalLegacyBin === undefined) delete process.env.PINHAOFAN_DSH_BIN;
+      else process.env.PINHAOFAN_DSH_BIN = originalLegacyBin;
       fs.rmSync(root, { recursive: true, force: true });
     }
   },
