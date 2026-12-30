@@ -5,10 +5,8 @@ import type {
   AgentRunRecord,
   BossSessionState,
   DagNode,
-  HostTokenSource,
   MessageDeliveryMode,
   PipelineGraph,
-  PipelineRecord,
   TraceEvalPayload,
   TraceSpan,
   WorkbenchSnapshot,
@@ -17,11 +15,22 @@ import { BossChatDrawer } from './BossChatDrawer.js';
 import { copyTextToClipboard } from './clipboard.js';
 import { GlobalConsole } from './GlobalConsole.js';
 import { SimpleMarkdown } from './markdown.js';
+import { SwarmFlowView, type DAGRetryMode } from './SwarmFlowView.js';
 import {
-  SwarmFlowView,
-  errorCategoryLabel,
-  type DAGRetryMode,
-} from './SwarmFlowView.js';
+  AgentOverview,
+  RetryAttemptTabs,
+  SelectedNodeCard,
+} from './components/DiagnosisCard.js';
+import { ExternalHostPane } from './components/ExternalHostPane.js';
+import {
+  GateCoverageNotice,
+  GateDetailPane,
+  collectGateCoverageGates,
+  resolveGateKindForNode,
+  resolvePipelineGateCoverageNotice,
+} from './components/GateDetailPane.js';
+import { TextViewerModal } from './components/TextViewerModal.js';
+import { WorkflowPlanStrip } from './components/WorkflowPlanStrip.js';
 import {
   formatPercentValue,
   hostKindLabel,
@@ -34,14 +43,12 @@ import {
   PINHAOFAN_CLI_BADGE_SEEN_KEY,
   cleanExternalHostSubtitle,
   collectCandidateCliIds,
-  collectRetryAttempts,
   dedupeDisplaySubtitle,
   deriveReviewReason,
   filterUnseenCliCandidateIds,
   formatAgentDisplayName,
   formatAgentModelMeta,
   formatExternalHostLabel,
-  groupGateAttempts,
   isCliBadgeSeenWithinTtl,
   normalizeNodeStatus,
   readCliBadgeSeenState,
@@ -51,7 +58,6 @@ import {
   type CliBadgeSeenState,
   type DagDensity,
   type DagNodeWithV110,
-  type GateAttemptTab,
   type RoleSpecV110Extras,
 } from './dag-layout.js';
 
@@ -66,7 +72,6 @@ import {
   isServerVersionNewer,
   parsePipelineIdFromSearch,
   resolveGateKind,
-  resolveGateVerificationNotice,
   stripGateDurationNoise,
   stripRedundantHostSessionPrefix,
   type SessionGroup,
@@ -84,6 +89,22 @@ import {
 } from './transport.js';
 
 export { hasNewerUiVersion, isServerVersionNewer };
+export {
+  extractSafeImageUrls,
+  isSafeImageUrl,
+} from './components/TextViewerModal.js';
+export {
+  resolveWorkflowPlanSummary,
+  resolveWorkflowPresetMeta,
+} from './components/WorkflowPlanStrip.js';
+export type {
+  PipelineWorkflowExtras,
+  WorkflowPlanStepStatus,
+  WorkflowPlanStepView,
+  WorkflowPlanSummary,
+  WorkflowPresetMeta,
+  WorkflowPresetMetaKey,
+} from './components/WorkflowPlanStrip.js';
 
 /** v1.4.0：总控 CLI 徽标 7 天静默契约（与 GlobalConsole 共享同一 localStorage key / 结构） */
 export {
@@ -172,335 +193,9 @@ function formatClockTime(d: Date): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-function shortProfileLabel(profile: { name: string } | undefined): string {
-  if (!profile) return '占比';
-  const head = profile.name.split(/[（(]/)[0]?.trim() || profile.name;
-  return head.length > 10 ? `${head.slice(0, 10)}…` : head;
-}
-
 function firstLine(text: string): string {
   const line = text.split('\n').find((l) => l.trim().length > 0) ?? '';
   return line.length > 140 ? `${line.slice(0, 140)}…` : line;
-}
-
-/* ------------------ v2.1.0 工作流编排公示条（Workflow Plan Strip） ------------------ */
-
-/** v2.1.0 流水线可选携带的工作流编排字段（旧历史流水线无此字段时保持干净隐藏） */
-export interface PipelineWorkflowExtras {
-  workflowPresetId?: string;
-  workflowPresetName?: string;
-  workflowReason?: string;
-  workflowSteps?: ReadonlyArray<unknown>;
-}
-
-/** v2.1.0 内置工作流谱系展示元数据（图标 / 名称 / 适用场景） */
-export type WorkflowPresetMetaKey =
-  | 'solo'
-  | 'standard'
-  | 'parallel'
-  | 'race'
-  | 'audit'
-  | 'custom';
-
-export interface WorkflowPresetMeta {
-  key: WorkflowPresetMetaKey;
-  icon: string;
-  defaultName: string;
-  scenario: string;
-}
-
-const WORKFLOW_PRESET_META_LIST: ReadonlyArray<
-  WorkflowPresetMeta & { pattern: RegExp }
-> = [
-  {
-    key: 'solo',
-    icon: '⚡',
-    defaultName: '极速单兵',
-    scenario: '单兵直推的极速路径，跳过冗余阶段，适合小修小改与明确单点任务',
-    pattern: /极速|单兵|快修|轻量|solo|speed|fast|quick/i,
-  },
-  {
-    key: 'standard',
-    icon: '🧭',
-    defaultName: '标准研发闭环',
-    scenario: '规划 → 实现 → 测试 → 独立只读审核 → 打回修复，适合常规功能开发',
-    pattern: /标准|闭环|默认|standard|default/i,
-  },
-  {
-    key: 'parallel',
-    icon: '🔀',
-    defaultName: '并行分工攻坚',
-    scenario: '先拆解再并行分工实现，统一收口验收，适合可切分的中大型任务',
-    pattern: /并行|分工|攻坚|parallel|split|swarm/i,
-  },
-  {
-    key: 'race',
-    icon: '🏁',
-    defaultName: '赛马优选',
-    scenario: '多路赛马并行实现、对比择优收口，适合方案不确定需比稿的任务',
-    pattern: /赛马|择优|对比|race/i,
-  },
-  {
-    key: 'audit',
-    icon: '🔍',
-    defaultName: '只读深度审计',
-    scenario: '只读扫描、独立复核不落改动，适合安全审计、故障复盘与代码体检',
-    pattern: /只读|审计|体检|巡检|audit|readonly|read-only/i,
-  },
-];
-
-/** 根据预设 ID / 名称解析工作流派系展示元数据（未知预设安全回退自定义样式） */
-export function resolveWorkflowPresetMeta(
-  presetId?: string,
-  presetName?: string,
-): WorkflowPresetMeta {
-  const haystack = `${presetName ?? ''} ${presetId ?? ''}`;
-  if (haystack.trim()) {
-    const matched = WORKFLOW_PRESET_META_LIST.find((item) =>
-      item.pattern.test(haystack),
-    );
-    if (matched) {
-      return {
-        key: matched.key,
-        icon: matched.icon,
-        defaultName: matched.defaultName,
-        scenario: matched.scenario,
-      };
-    }
-  }
-  return {
-    key: 'custom',
-    icon: '🧩',
-    defaultName: '自定义工作流',
-    scenario: '按当前流程预设编排执行的组合工作流',
-  };
-}
-
-export type WorkflowPlanStepStatus = 'completed' | 'running' | 'failed' | 'pending';
-
-export interface WorkflowPlanStepView {
-  key: string;
-  label: string;
-  phase?: string;
-  status: WorkflowPlanStepStatus;
-}
-
-export interface WorkflowPlanSummary {
-  presetId?: string;
-  presetName: string;
-  meta: WorkflowPresetMeta;
-  reason?: string;
-  steps: WorkflowPlanStepView[];
-}
-
-function normalizeWorkflowStepStatus(
-  raw: unknown,
-): WorkflowPlanStepStatus | undefined {
-  if (typeof raw !== 'string') return undefined;
-  const value = raw.trim().toLowerCase();
-  if (!value) return undefined;
-  if (
-    ['completed', 'complete', 'done', 'passed', 'pass', 'success', 'succeeded', 'finished'].includes(
-      value,
-    )
-  ) {
-    return 'completed';
-  }
-  if (
-    ['running', 'active', 'in_progress', 'doing', 'executing', 'started', 'waiting_host'].includes(
-      value,
-    )
-  ) {
-    return 'running';
-  }
-  if (['failed', 'fail', 'error', 'aborted', 'rejected', 'timeout'].includes(value)) {
-    return 'failed';
-  }
-  if (['pending', 'queued', 'todo', 'waiting', 'idle'].includes(value)) {
-    return 'pending';
-  }
-  return undefined;
-}
-
-/** 依据当前流水线已存在的 agents 阶段（phase / taskGroup）推导计划步骤状态 */
-function deriveWorkflowStepStatusFromAgents(
-  step: { id?: string; phase?: string; label?: string },
-  agents: AgentRunRecord[],
-): WorkflowPlanStepStatus | undefined {
-  if (!Array.isArray(agents) || agents.length === 0) return undefined;
-  const matched = agents.filter((agent) => {
-    if (!agent) return false;
-    if (step.id && agent.taskGroup === step.id) return true;
-    if (step.phase && agent.phase === step.phase) return true;
-    return false;
-  });
-  if (matched.length === 0) return undefined;
-  let hasRunning = false;
-  let hasFailed = false;
-  let completed = 0;
-  for (const agent of matched) {
-    const canonical = normalizeNodeStatus(agent.status);
-    if (canonical === 'running' || canonical === 'waiting_host') hasRunning = true;
-    else if (canonical === 'failed') hasFailed = true;
-    else if (canonical === 'completed') completed += 1;
-  }
-  if (hasRunning) return 'running';
-  if (hasFailed) return 'failed';
-  if (completed === matched.length) return 'completed';
-  return 'pending';
-}
-
-/** 读取流水线工作流编排信息并组装公示条视图模型；旧流水线无任何工作流字段时返回 null */
-export function resolveWorkflowPlanSummary(
-  pipeline?: PipelineRecord | null,
-  agents: AgentRunRecord[] = [],
-): WorkflowPlanSummary | null {
-  if (!pipeline) return null;
-  const extras = pipeline as unknown as PipelineWorkflowExtras;
-  const presetId =
-    typeof extras.workflowPresetId === 'string' ? extras.workflowPresetId.trim() : '';
-  const presetName =
-    typeof extras.workflowPresetName === 'string'
-      ? extras.workflowPresetName.trim()
-      : '';
-  const reason =
-    typeof extras.workflowReason === 'string' ? extras.workflowReason.trim() : '';
-  const rawSteps = Array.isArray(extras.workflowSteps) ? extras.workflowSteps : [];
-
-  const steps: WorkflowPlanStepView[] = [];
-  rawSteps.forEach((raw, index) => {
-    let stepId: string | undefined;
-    let phase: string | undefined;
-    let label = '';
-    let explicitStatus: WorkflowPlanStepStatus | undefined;
-    if (typeof raw === 'string') {
-      label = raw.trim();
-    } else if (raw && typeof raw === 'object') {
-      const record = raw as Record<string, unknown>;
-      stepId =
-        typeof record.id === 'string' && record.id.trim()
-          ? record.id.trim()
-          : undefined;
-      phase =
-        typeof record.phase === 'string' && record.phase.trim()
-          ? record.phase.trim()
-          : undefined;
-      const rawLabel = record.label ?? record.title ?? record.name;
-      label = typeof rawLabel === 'string' ? rawLabel.trim() : '';
-      explicitStatus =
-        normalizeWorkflowStepStatus(record.status) ??
-        normalizeWorkflowStepStatus(record.state);
-      if (!explicitStatus && typeof record.completed === 'boolean') {
-        explicitStatus = record.completed ? 'completed' : undefined;
-      }
-      if (!explicitStatus && typeof record.done === 'boolean') {
-        explicitStatus = record.done ? 'completed' : undefined;
-      }
-    }
-    if (!label && phase) label = phaseLabel(phase);
-    if (!label) label = `步骤 ${index + 1}`;
-    const status =
-      explicitStatus ??
-      deriveWorkflowStepStatusFromAgents({ id: stepId, phase, label }, agents) ??
-      'pending';
-    steps.push({
-      key: stepId ? `${index + 1}-${stepId}` : `${index + 1}-${label}`,
-      label,
-      ...(phase ? { phase } : {}),
-      status,
-    });
-  });
-
-  if (!presetName && !presetId && steps.length === 0) return null;
-  const meta = resolveWorkflowPresetMeta(presetId, presetName);
-  return {
-    ...(presetId ? { presetId } : {}),
-    presetName: presetName || meta.defaultName,
-    meta,
-    ...(reason ? { reason } : {}),
-    steps,
-  };
-}
-
-const WORKFLOW_PLAN_STATUS_LABELS: Record<WorkflowPlanStepStatus, string> = {
-  completed: '已完成',
-  running: '进行中',
-  failed: '异常',
-  pending: '待执行',
-};
-
-/** v2.1.0 工作台 DAG 流程图顶部「工作流编排公示条」：纯展示、不撑高画布，旧流水线保持干净隐藏 */
-function WorkflowPlanStrip({
-  pipeline,
-  agents,
-}: {
-  pipeline?: PipelineRecord;
-  agents: AgentRunRecord[];
-}): React.ReactElement | null {
-  const summary = useMemo(
-    () => resolveWorkflowPlanSummary(pipeline, agents),
-    [pipeline, agents],
-  );
-  if (!summary) return null;
-  const doneCount = summary.steps.filter((step) => step.status === 'completed').length;
-  const runningCount = summary.steps.filter((step) => step.status === 'running').length;
-  return (
-    <div
-      className={`wf-plan-strip wf-plan-tone-${summary.meta.key}`}
-      role="group"
-      aria-label={`工作流编排：${summary.presetName}`}
-    >
-      <span
-        className="wf-plan-badge"
-        title={`${summary.meta.icon} ${summary.presetName} · ${summary.meta.scenario}`}
-      >
-        <span className="wf-plan-badge-icon" aria-hidden="true">
-          {summary.meta.icon}
-        </span>
-        <span className="wf-plan-badge-name">{summary.presetName}</span>
-      </span>
-      {summary.steps.length > 0 && (
-        <ol className="wf-plan-steps" aria-label="工作流计划步骤">
-          {summary.steps.map((step, index) => (
-            <li
-              key={step.key}
-              className={`wf-plan-step wf-plan-step-${step.status}`}
-              title={`步骤 ${index + 1}：${step.label}（${
-                WORKFLOW_PLAN_STATUS_LABELS[step.status]
-              }）${step.phase ? ` · ${phaseLabel(step.phase)}` : ''}`}
-            >
-              {index > 0 && (
-                <span className="wf-plan-arrow" aria-hidden="true">
-                  →
-                </span>
-              )}
-              <span className="wf-plan-step-num">{index + 1}.</span>
-              <i className="wf-plan-step-dot" aria-hidden="true" />
-              <span className="wf-plan-step-label">{step.label}</span>
-            </li>
-          ))}
-        </ol>
-      )}
-      {summary.steps.length > 0 && (
-        <span
-          className="wf-plan-progress"
-          title={`已完成 ${doneCount} / ${summary.steps.length} 个阶段${
-            runningCount > 0 ? `（${runningCount} 个进行中）` : ''
-          }`}
-        >
-          {doneCount}/{summary.steps.length}
-        </span>
-      )}
-      {summary.reason && (
-        <span className="wf-plan-reason" title={`AI 选用该工作流模式的理由：${summary.reason}`}>
-          <span className="wf-plan-reason-icon" aria-hidden="true">
-            💡
-          </span>
-          <span className="wf-plan-reason-text">{summary.reason}</span>
-        </span>
-      )}
-    </div>
-  );
 }
 
 interface ReplayState {
@@ -930,167 +625,6 @@ function DetailDockIcon({ dock }: { dock: DetailDock }): React.ReactElement {
         fillOpacity="0.8"
       />
     </svg>
-  );
-}
-
-/** v1.3.0：安全图片地址判定（仅允许 http(s) / 站内绝对路径 / 简单相对路径，拒绝 javascript:、data: 等危险协议） */
-export function isSafeImageUrl(raw: string): boolean {
-  const url = (raw ?? '').trim();
-  if (!url) return false;
-  if (/^https?:\/\//i.test(url)) return true;
-  if (/^\/(?!\/)/.test(url)) return true;
-  if (/^\.{1,2}\//.test(url)) return true;
-  return false;
-}
-
-/** v1.3.0：从文本中提取安全图片地址（Markdown 图片语法 + 常见图片后缀直链） */
-export function extractSafeImageUrls(
-  text: string,
-): Array<{ alt: string; url: string }> {
-  const rawText = text ?? '';
-  const found: Array<{ alt: string; url: string }> = [];
-  const seen = new Set<string>();
-  const push = (alt: string, url: string) => {
-    const cleanUrl = url.trim();
-    if (!isSafeImageUrl(cleanUrl) || seen.has(cleanUrl)) return;
-    seen.add(cleanUrl);
-    found.push({ alt: alt.trim(), url: cleanUrl });
-  };
-  const mdRe = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
-  let match: RegExpExecArray | null;
-  while ((match = mdRe.exec(rawText)) !== null) {
-    push(match[1] ?? '', match[2] ?? '');
-  }
-  const urlRe =
-    /(https?:\/\/[^\s<>"'`]+?\.(?:png|jpe?g|gif|webp|svg|bmp)(?:\?[^\s<>"'`]*)?)/gi;
-  while ((match = urlRe.exec(rawText)) !== null) {
-    push('', match[1] ?? '');
-  }
-  return found;
-}
-
-/** v1.3.0：门禁耗时友好格式 */
-function formatGateDurationMs(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return '—';
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  return `${(ms / 1000).toFixed(2)} s`;
-}
-
-/** v2.2.0：解析门禁节点分层（优先 node.gateKind / meta.gateKind，历史数据按标题 / 命令轻量推断） */
-function resolveGateKindForNode(node: DagNode, command?: string) {
-  const ext = node as DagNodeWithV110;
-  const resolvedCommand =
-    command ??
-    String(ext.gateCommand ?? node.meta?.command ?? node.title ?? '');
-  return resolveGateKind({
-    gateKind: ext.gateKind ?? node.meta?.gateKind,
-    kind: node.meta?.kind,
-    name: node.title,
-    command: resolvedCommand,
-    title: node.title,
-  });
-}
-
-/**
- * v1.3.0 只读长文本弹窗阅读器：
- * 干净居中模态窗体，支持 SimpleMarkdown、安全图片渲染（<img>）、一键复制、ESC / 点击遮罩关闭。
- */
-function TextViewerModal({
-  title,
-  text,
-  markdown = false,
-  mono = false,
-  onClose,
-  notify,
-}: {
-  title: string;
-  text: string;
-  markdown?: boolean;
-  mono?: boolean;
-  onClose: () => void;
-  notify: (message: string) => void;
-}): React.ReactElement {
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
-
-  const images = markdown ? extractSafeImageUrls(text) : [];
-
-  const handleCopy = () => {
-    if (!text) {
-      notify('没有可复制的内容');
-      return;
-    }
-    void copyTextToClipboard(text)
-      .then((ok) => notify(ok ? '已复制全文到剪贴板' : '复制失败，请手动选择文本复制'))
-      .catch(() => notify('复制失败，请手动选择文本复制'));
-  };
-
-  return (
-    <div
-      className="text-viewer-backdrop"
-      role="presentation"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <div
-        className="text-viewer-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-      >
-        <div className="text-viewer-head">
-          <strong className="text-viewer-title" title={title}>
-            {title}
-          </strong>
-          <span className="spacer" />
-          <button
-            type="button"
-            className="text-viewer-copy"
-            onClick={handleCopy}
-            title="一键复制全文"
-          >
-            ⧉ 复制全文
-          </button>
-          <button
-            type="button"
-            className="text-viewer-close"
-            onClick={onClose}
-            title="关闭（ESC / 点击遮罩）"
-          >
-            ✕ 关闭
-          </button>
-        </div>
-        <div className={`text-viewer-body ${mono ? 'mono' : ''}`}>
-          {markdown ? (
-            <SimpleMarkdown text={text || '（无正文）'} />
-          ) : (
-            <pre className="text-viewer-pre">{text || '（无正文）'}</pre>
-          )}
-          {images.length > 0 && (
-            <div className="text-viewer-images">
-              {images.map((img, idx) => (
-                <figure key={`${img.url}-${idx}`} className="text-viewer-figure">
-                  <img
-                    src={img.url}
-                    alt={img.alt || '附图'}
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
-                  />
-                  {img.alt && <figcaption>{img.alt}</figcaption>}
-                </figure>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -2749,27 +2283,6 @@ export function App(): React.ReactElement {
     }
   };
 
-  /** 聚焦指定 DAG 节点（用于汇报卡内「定位到失败节点」跳转） */
-  const focusDagNode = (node: DagNode) => {
-    ensureDetailVisible();
-    setSelectedNodeId(node.id);
-    if (node.kind === 'agent' || node.agentId) {
-      setSelectedAgentId(node.agentId ?? node.id);
-    } else if (node.kind === 'internal_boss') {
-      const bossAgent = (snap?.agents ?? []).find(
-        (a) =>
-          (a as AgentRunWithV110).isInternalBoss === true ||
-          a.id === node.agentId ||
-          a.id === node.id ||
-          a.id === 'boss:internal',
-      );
-      if (bossAgent) setSelectedAgentId(bossAgent.id);
-    }
-    setDetailTab('stream');
-    setMidView((cur) => (cur === 'boss' ? 'swarm' : cur));
-    exitDetailExpanded();
-  };
-
   /** 点击 DAG 非子 Agent 节点：记录选中节点（内部主 Agent 节点同样落到统一右侧详情）；v1.4.0 详情隐藏时自动展开 */
   const handleSelectDagNode = (node: DagNode) => {
     ensureDetailVisible();
@@ -3079,75 +2592,22 @@ export function App(): React.ReactElement {
     [snap?.events, activePipelineId],
   );
 
-  /**
-   * v2.2.0：当前流水线全部门禁记录的轻量覆盖视图（gateHistory 优先，老流水线回退 gates）。
-   * 每条记录保留后端 kind（新字段）并交由 resolveGateKind 做历史数据兼容推断。
-   */
-  const gateCoverageGates = useMemo(() => {
-    if (!activePipeline) return [];
-    const gates = activePipeline.gates ?? [];
-    const history = activePipeline.gateHistory ?? [];
-    const fullById = new Map(gates.map((gate) => [gate.id, gate]));
-    type GateKindCarrier = {
-      kind?: unknown;
-      gateKind?: unknown;
-      name?: unknown;
-    };
-    const extractKind = (
-      ...sources: Array<GateKindCarrier | undefined>
-    ): unknown => {
-      for (const source of sources) {
-        if (!source) continue;
-        const raw = source.kind ?? source.gateKind;
-        if (raw !== undefined && raw !== null && raw !== '') return raw;
-      }
-      return undefined;
-    };
-    if (history.length > 0) {
-      return history.map((entry) => {
-        const full = fullById.get(entry.id);
-        const carrier = entry as unknown as GateKindCarrier;
-        const fullCarrier = full as unknown as GateKindCarrier | undefined;
-        return {
-          passed: Boolean(entry.passed),
-          name:
-            (typeof carrier.name === 'string' ? carrier.name : '') ||
-            full?.name ||
-            '',
-          command: String(entry.command ?? full?.command ?? ''),
-          kind: extractKind(carrier, fullCarrier),
-          gateKind: carrier.gateKind,
-        };
-      });
-    }
-    return gates.map((gate) => {
-      const carrier = gate as unknown as GateKindCarrier;
-      return {
-        passed: Boolean(gate.passed),
-        name: gate.name ?? '',
-        command: gate.command ?? '',
-        kind: extractKind(carrier),
-        gateKind: carrier.gateKind,
-      };
-    });
-  }, [activePipeline]);
+  /** v2.2.0：当前流水线全部门禁记录的轻量覆盖视图（已抽至 components/GateDetailPane.tsx） */
+  const gateCoverageGates = useMemo(
+    () => collectGateCoverageGates(activePipeline),
+    [activePipeline],
+  );
 
-  /**
-   * v2.2.1：0 门禁 / 浅门禁提醒统一口径（对齐后端口径）：
-   * - 有代码改动且 0 门禁 → 「存在代码改动，尚未运行历史回归或功能验收门禁」；
-   * - 有代码改动且仅通过 build / check → 「仅通过构建/基础检查，尚未验证历史回归与新功能」；
-   * - 通过任一 regression / functional 门禁，或编码尚未结束（全部 running 且流水线仍 active）时不提醒。
-   */
-  const gateCoverageNotice = useMemo(() => {
-    const codeChangeAgents = pipelineAgents.filter(
-      (agent) => (agent as AgentRunWithV110).isInternalBoss !== true,
-    );
-    return resolveGateVerificationNotice({
-      gates: gateCoverageGates,
-      agents: codeChangeAgents,
-      pipelineStatus: activePipeline?.status,
-    });
-  }, [gateCoverageGates, pipelineAgents, activePipeline?.status]);
+  /** v2.2.1：0 门禁 / 浅门禁提醒统一口径（对齐后端口径），抽至 components/GateDetailPane.tsx */
+  const gateCoverageNotice = useMemo(
+    () =>
+      resolvePipelineGateCoverageNotice(
+        gateCoverageGates,
+        pipelineAgents,
+        activePipeline?.status,
+      ),
+    [gateCoverageGates, pipelineAgents, activePipeline?.status],
+  );
   const showGateCoverageNotice = gateCoverageNotice.needed;
 
   const supervisorAlerts = snap?.supervisorAlerts ?? [];
@@ -3362,7 +2822,6 @@ export function App(): React.ReactElement {
       boundConversationId &&
       activePipeline.hostConversationId !== boundConversationId,
   );
-  const newlyDiscoveredAgents = rawSnap?.newlyDiscoveredAgents ?? 0;
   const hasRawSnap = Boolean(rawSnap);
   /** v1.4.0：从当前快照收集新发现候选 CLI，并按 7 天静默契约（pinhaofan_cli_badge_seen_v1）过滤已看过的 ID */
   const candidateCliSource = useMemo(
@@ -4187,1054 +3646,67 @@ export function App(): React.ReactElement {
     );
   };
 
-  /** 诊断卡内的一键操作按钮（非只读模式才显示） */
-  const renderRetryButtons = (node: DagNode, agent: AgentRunRecord) => {
-    if (replayReadOnly) return null;
-    const busy = (mode: DAGRetryMode) => retryBusyKey === `${node.id}:${mode}`;
-    const canResume = Boolean(agent.sessionId);
-    return (
-      <>
-        <button
-          type="button"
-          className="primary"
-          disabled={!canResume || busy('resume')}
-          title={
-            canResume
-              ? '携带旧节点外部会话 ID，以 --resume 新建独立续跑节点'
-              : '该节点没有可续跑的外部会话 ID，请使用「重新执行」'
-          }
-          onClick={() => void handleRetryDagNode(node, 'resume')}
-        >
-          {busy('resume') ? '续跑中...' : '接力续跑 (--resume)'}
-        </button>
-        <button
-          type="button"
-          disabled={busy('retry')}
-          title="按原任务提示新建独立重跑节点"
-          onClick={() => void handleRetryDagNode(node, 'retry')}
-        >
-          {busy('retry') ? '重跑中...' : '重新执行'}
-        </button>
-        <button
-          type="button"
-          className="warn"
-          disabled={busy('report_host')}
-          title="生成结构化失败诊断并复制到主 Agent 决策处理"
-          onClick={() => void handleRetryDagNode(node, 'report_host')}
-        >
-          {busy('report_host') ? '同步中...' : '汇报主 AI 处理'}
-        </button>
-      </>
-    );
-  };
+  /**
+   * 右侧详情顶部：结构化失败诊断卡 / 固定 4 类节点（external_host / internal_boss / gate / agent）信息卡，
+   * 已抽至 components/DiagnosisCard.tsx 的 SelectedNodeCard 组件（保持 0 行为退化）。
+   */
+  const renderSelectedNodeCard = (): React.ReactElement | null => (
+    <SelectedNodeCard
+      node={selectedDagNode}
+      selectedNodeAgent={selectedNodeAgent}
+      activeAgent={activeAgent}
+      internalBossAgent={internalBossAgent}
+      activePipeline={activePipeline}
+      workbenchBilling={workbenchBilling}
+      replayReadOnly={replayReadOnly}
+      retryBusyKey={retryBusyKey}
+      onRetry={handleRetryDagNode}
+    />
+  );
+
+  /** v1.3.0：同重试链 Agent 分 Tab，已抽至 components/DiagnosisCard.tsx 的 RetryAttemptTabs 组件 */
+  const renderRetryAttemptTabs = () => (
+    <RetryAttemptTabs
+      detailAgent={detailAgent}
+      agents={pipelineAgents}
+      onSelectAttempt={(attemptId) => {
+        setSelectedAgentId(attemptId);
+        const dagNode = (activeDag?.nodes ?? []).find(
+          (n) => n.id === attemptId || n.agentId === attemptId,
+        );
+        setSelectedNodeId(dagNode?.id ?? attemptId);
+        setDetailTab('stream');
+        setMidView('swarm');
+      }}
+    />
+  );
+
+  /** v1.3.0：子 Agent 详情顶部「输入 / 输出 / 诊断」结构化概览区已抽至 components/DiagnosisCard.tsx 的 AgentOverview 组件 */
 
   /**
-   * 右侧详情顶部：结构化失败诊断卡 / 固定 4 类节点（external_host / internal_boss / gate / agent）信息卡。
-   * 始终区分真实错误根因与阶段性已产出汇报，绝不把长篇总结当报错。
+   * v1.3.0 门禁节点专属详情已抽至 components/GateDetailPane.tsx：
+   * 委托门禁详情面板组件，保持状态与交互 100% 一致。
    */
-  const renderSelectedNodeCard = (): React.ReactElement | null => {
-    const node = selectedDagNode;
-
-    if (node && node.kind === 'gate') {
-      const nodeExt = node as DagNodeWithV110;
-      const canonicalStatus = normalizeNodeStatus(
-        nodeExt.canonicalStatus ?? node.status,
-      );
-      const metaPassed = node.meta?.passed;
-      const passed =
-        typeof nodeExt.gatePassed === 'boolean'
-          ? nodeExt.gatePassed
-          : metaPassed !== undefined
-            ? Boolean(metaPassed)
-            : canonicalStatus === 'completed';
-      const command = String(
-        nodeExt.gateCommand ?? node.meta?.command ?? node.title ?? '',
-      );
-      const gateTitle = formatGateCommandLabel(command) || node.title;
-      const gateKind = resolveGateKindForNode(node, command);
-      const gateKindMeta = GATE_KIND_META[gateKind];
-      const exitCode = nodeExt.gateExitCode ?? node.meta?.exitCode;
-      const metaDuration = nodeExt.gateDurationMs ?? node.meta?.durationMs;
-      const durationMs =
-        typeof metaDuration === 'number' ? metaDuration : node.durationMs;
-      return (
-        <div className="fail-diag-card node-info-card gate-card">
-          <div className="fail-diag-head">
-            <span
-              className={`fail-diag-cat gate-kind-badge gate-kind-${gateKind}`}
-              title={`${gateKindMeta.label}：${gateKindMeta.description}`}
-            >
-              {gateKindMeta.label}
-            </span>
-            <strong className="fail-diag-title" title={command}>
-              {gateTitle}
-            </strong>
-            <span className="spacer" />
-            <span className={`badge status-${canonicalStatus}`}>
-              {CANONICAL_STATUS_META[canonicalStatus].label}
-            </span>
-            {/* v1.2.0：进程状态与业务结论严格分离 */}
-            <span
-              className={`verdict-badge ${
-                passed ? 'verdict-badge-pass' : 'verdict-badge-reject'
-              }`}
-            >
-              {passed ? '门禁通过' : '门禁失败'}
-            </span>
-            <span className="fail-diag-exit">
-              exit {exitCode !== undefined ? String(exitCode) : '—'}
-            </span>
-          </div>
-          <pre className="fail-diag-detail">{command || '（无命令记录）'}</pre>
-          <div className="fail-diag-meta-line">
-            <span>
-              耗时{' '}
-              {typeof durationMs === 'number'
-                ? formatGateDurationMs(durationMs)
-                : '—'}
-            </span>
-            <span>{gateKindMeta.label} · 0-Token 确定性门禁</span>
-          </div>
-        </div>
-      );
-    }
-
-    if (node && node.kind === 'external_host') {
-      const nodeExt = node as DagNodeWithV110;
-      const canonicalStatus = normalizeNodeStatus(
-        nodeExt.canonicalStatus ?? node.status,
-      );
-      const hostKind = String(
-        node.meta?.hostKind ??
-          nodeExt.harness ??
-          activePipeline?.hostKind ??
-          workbenchBilling?.hostKind ??
-          '',
-      );
-      const hostLabel = formatExternalHostLabel({
-        label: nodeExt.displayName ?? node.title,
-        hostConversationTitle: String(
-          node.meta?.hostConversationTitle ??
-            activePipeline?.hostConversationTitle ??
-            '',
-        ),
-        title: node.title,
-        hostKind,
-      });
-      const metaHostTokens =
-        typeof node.meta?.hostTokens === 'number'
-          ? node.meta.hostTokens
-          : undefined;
-      const rawPrimaryHostTokenCandidates: Array<number | undefined> = [
-        node.tokens,
-        metaHostTokens,
-        workbenchBilling?.primaryHostTokens,
-        (activePipeline?.primaryHostMetrics?.inputTokens ?? 0) +
-          (activePipeline?.primaryHostMetrics?.outputTokens ?? 0),
-      ];
-      // v2.1.1：主会话尚未产生真实消耗（<= 0）时完全隐藏 Token 相关展示
-      const primaryHostTokens =
-        rawPrimaryHostTokenCandidates.find(
-          (value): value is number =>
-            typeof value === 'number' && Number.isFinite(value) && value > 0,
-        ) ?? 0;
-      const sessionTotalRaw =
-        typeof workbenchBilling?.sessionTotalHostTokens === 'number'
-          ? workbenchBilling.sessionTotalHostTokens
-          : activePipeline?.primaryHostSessionTotalTokens;
-      const sessionTotalHostTokens =
-        typeof sessionTotalRaw === 'number' &&
-        Number.isFinite(sessionTotalRaw) &&
-        sessionTotalRaw > 0 &&
-        sessionTotalRaw !== primaryHostTokens
-          ? sessionTotalRaw
-          : undefined;
-      const tokenSource = String(
-        node.meta?.hostTokenSource ??
-          activePipeline?.primaryHostTokenSource ??
-          workbenchBilling?.hostTokenSource ??
-          '',
-      );
-      const rawTokenSourceLabel = tokenSource
-        ? hostTokenSourceLabel(tokenSource as HostTokenSource)
-        : '';
-      // v2.1.1：「未关联」属于空占位口径，不渲染「估算来源 / 未关联」空卡片
-      const tokenSourceDisplay =
-        rawTokenSourceLabel && rawTokenSourceLabel !== '未关联'
-          ? rawTokenSourceLabel
-          : '';
-      const cleanSubtitle = cleanExternalHostSubtitle(node.subtitle);
-      // 副标题严格去重：与已展示的宿主类型 / 会话标题 / Token / 估算来源重复的信息不再二次渲染
-      const cleanSubtitleExtra = dedupeDisplaySubtitle(cleanSubtitle, [
-        hostLabel.sessionName,
-        hostLabel.hostKindName,
-        primaryHostTokens > 0
-          ? `主会话 Token ${formatTokens(primaryHostTokens)}`
-          : '',
-        primaryHostTokens > 0
-          ? `主会话 ${formatTokens(primaryHostTokens)}`
-          : '',
-        sessionTotalHostTokens !== undefined
-          ? `全会话参考 Token：${sessionTotalHostTokens}`
-          : '',
-        sessionTotalHostTokens !== undefined
-          ? `全会话参考 Token：${formatTokens(sessionTotalHostTokens)}`
-          : '',
-        tokenSourceDisplay,
-      ]);
-      return (
-        <div className="fail-diag-card node-info-card host-card">
-          <div className="fail-diag-head">
-            <span className="fail-diag-cat info">外部宿主</span>
-            <strong className="fail-diag-title" title={hostLabel.sessionName}>
-              {hostLabel.sessionName}
-            </strong>
-            <span className="spacer" />
-            <span className={`badge status-${canonicalStatus}`}>
-              {CANONICAL_STATUS_META[canonicalStatus].label}
-            </span>
-          </div>
-          <div className="host-meta-grid">
-            <div className="host-meta-item">
-              <span className="host-meta-label">宿主类型</span>
-              <strong className="host-meta-value">{hostLabel.hostKindName}</strong>
-            </div>
-            <div className="host-meta-item">
-              <span className="host-meta-label">真实会话标题</span>
-              <strong className="host-meta-value" title={hostLabel.sessionName}>
-                {hostLabel.sessionName}
-              </strong>
-            </div>
-            {primaryHostTokens > 0 && (
-              <div className="host-meta-item">
-                <span className="host-meta-label">主会话 Token</span>
-                <strong className="host-meta-value">
-                  {formatTokens(primaryHostTokens)}
-                </strong>
-              </div>
-            )}
-            {sessionTotalHostTokens !== undefined && (
-              <div className="host-meta-item">
-                <span className="host-meta-label">全会话参考 Token</span>
-                <strong className="host-meta-value">
-                  {formatTokens(sessionTotalHostTokens)}
-                </strong>
-              </div>
-            )}
-            {tokenSourceDisplay && (
-              <div className="host-meta-item">
-                <span className="host-meta-label">估算来源</span>
-                <strong className="host-meta-value">{tokenSourceDisplay}</strong>
-              </div>
-            )}
-          </div>
-          {cleanSubtitleExtra && (
-            <div className="fail-diag-reason" title={cleanSubtitleExtra}>
-              {cleanSubtitleExtra}
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    if (node && node.kind === 'internal_boss') {
-      const nodeExt = node as DagNodeWithV110;
-      const bossAgentExt = internalBossAgent as AgentRunWithV110 | undefined;
-      const canonicalStatus = normalizeNodeStatus(
-        nodeExt.canonicalStatus ?? node.status,
-      );
-      const isVirtualBossNode = nodeExt.isVirtual === true;
-      const bossName = formatAgentDisplayName({
-        displayName: nodeExt.displayName ?? bossAgentExt?.displayName,
-        isInternalBoss: true,
-        kind: node.kind,
-        isVirtual: isVirtualBossNode,
-        title: node.title,
-        id: internalBossAgent?.id ?? node.id,
-      });
-      const bossModelMeta = formatAgentModelMeta({
-        harness: nodeExt.harness ?? bossAgentExt?.harness,
-        actualModel: nodeExt.actualModel ?? bossAgentExt?.actualModel,
-        model: node.model ?? internalBossAgent?.model,
-        adapter: internalBossAgent?.adapter,
-      });
-      const latestSummary = node.summary ?? internalBossAgent?.summary;
-      // 副标题严格去重：真实态与标题 / 模型元信息重复的 subtitle 绝不再重复渲染
-      const bossSubtitleExtra = isVirtualBossNode
-        ? ''
-        : dedupeDisplaySubtitle(node.subtitle, [
-            bossName,
-            '项目经理',
-            '内部主 Agent',
-            bossModelMeta,
-          ]);
-      return (
-        <div
-          className={`fail-diag-card node-info-card boss-card ${
-            isVirtualBossNode ? 'boss-card-virtual' : ''
-          }`}
-        >
-          <div className="fail-diag-head">
-            <span className="fail-diag-cat boss">项目经理</span>
-            <strong
-              className="fail-diag-title"
-              title={bossName}
-            >
-              {bossName}
-            </strong>
-            <span className="spacer" />
-            <span className={`badge status-${canonicalStatus}`}>
-              {CANONICAL_STATUS_META[canonicalStatus].label}
-            </span>
-            {nodeExt.reportedTo && (
-              <span className="verdict-badge verdict-badge-reported">
-                {nodeExt.reportedTo === 'external_host'
-                  ? '已汇报外部主'
-                  : '已汇报主控'}
-              </span>
-            )}
-          </div>
-          {isVirtualBossNode ? (
-            <>
-              <div className="fail-diag-reason">
-                当前由外部主直接委派，0 额外 Token；直接在下方发送消息即可一键激活项目经理-Max 接管协调。
-              </div>
-              {latestSummary && (
-                <details className="fail-diag-summary">
-                  <summary>最新协调进展</summary>
-                  <pre className="fail-diag-summary-body">{latestSummary}</pre>
-                </details>
-              )}
-            </>
-          ) : (
-            <>
-              <div className="fail-diag-meta-line">
-                <span title={bossModelMeta}>{bossModelMeta}</span>
-                {internalBossAgent ? (
-                  <span>
-                    {internalBossAgent.metrics.steps} 步 ·{' '}
-                    {formatTokens(
-                      internalBossAgent.metrics.inputTokens +
-                        internalBossAgent.metrics.outputTokens,
-                    )}{' '}
-                    tok
-                  </span>
-                ) : (
-                  <span>就绪态 · 尚未创建运行记录</span>
-                )}
-              </div>
-              {bossSubtitleExtra && (
-                <div className="fail-diag-reason" title={bossSubtitleExtra}>
-                  {bossSubtitleExtra}
-                </div>
-              )}
-              {latestSummary && (
-                <details className="fail-diag-summary">
-                  <summary>最新项目经理-Max 进展</summary>
-                  <pre className="fail-diag-summary-body">{latestSummary}</pre>
-                </details>
-              )}
-            </>
-          )}
-        </div>
-      );
-    }
-
-    // 子 Agent 节点：失败 / 结构化诊断 / 审核结论 / 已汇报时展示醒目信息卡
-    const agent = selectedNodeAgent ?? activeAgent;
-    const diagnosis = node?.failureDiagnosis ?? agent?.failureDiagnosis;
-    const agentNodeExt = node as DagNodeWithV110 | undefined;
-    const agentRunExt = (selectedNodeAgent ?? agent) as
-      | AgentRunWithV110
-      | undefined;
-    // v1.2.0：业务结论与进程状态严格分离（reviewVerdict / reportedTo 独立于唯一 6 态进程徽标）
-    const reviewVerdict =
-      agentNodeExt?.reviewVerdict ?? agentRunExt?.reviewVerdict;
-    // v1.3.0：审核通过 / 打回原因（无显式 reviewReason 时从 summary 兜底提取）
-    const reviewReason = deriveReviewReason({
-      reviewReason:
-        agentNodeExt?.reviewReason ?? agentRunExt?.reviewReason,
-      summary: node?.summary ?? agent?.summary,
-      reviewVerdict,
-    });
-    const reportedTo = agentNodeExt?.reportedTo;
-    const canonicalAgentStatus = normalizeNodeStatus(
-      node ? agentNodeExt?.canonicalStatus ?? node.status : agent?.status,
-    );
-    const failed =
-      canonicalAgentStatus === 'failed' ||
-      normalizeNodeStatus(agent?.status) === 'failed' ||
-      Boolean(diagnosis);
-    if (!failed) {
-      if (!reviewVerdict && !reportedTo) return null;
-      const verdictAgentTitle =
-        node?.title ||
-        (agent
-          ? formatAgentDisplayName({
-              displayName: agentRunExt?.displayName,
-              roleLabel: agent.roleLabel,
-              archetype: agent.archetype,
-              isInternalBoss: agentRunExt?.isInternalBoss,
-              id: agent.id,
-            })
-          : '子 Agent');
-      const verdictPhaseText =
-        node?.phase || agent?.phase
-          ? phaseLabel((node?.phase ?? agent?.phase) as string)
-          : '子 Agent';
-      const verdictSummary = node?.summary ?? agent?.summary;
-      const verdictReason = reviewReason || verdictSummary;
-      return (
-        <div className="fail-diag-card node-info-card verdict-card">
-          <div className="fail-diag-head">
-            <span className="fail-diag-cat info">{verdictPhaseText}</span>
-            <strong className="fail-diag-title" title={verdictAgentTitle}>
-              {verdictAgentTitle}
-            </strong>
-            <span className="spacer" />
-            <span className={`badge status-${canonicalAgentStatus}`}>
-              {CANONICAL_STATUS_META[canonicalAgentStatus].label}
-            </span>
-            {reviewVerdict === 'pass' && (
-              <span className="verdict-badge verdict-badge-pass">审核通过</span>
-            )}
-            {reviewVerdict === 'reject' && (
-              <span className="verdict-badge verdict-badge-reject">审核打回</span>
-            )}
-            {reportedTo && (
-              <span className="verdict-badge verdict-badge-reported">
-                已汇报主控
-              </span>
-            )}
-          </div>
-          {verdictReason && (
-            <div
-              className={`fail-diag-reason ${
-                reviewVerdict ? `detail-review-reason ${reviewVerdict}` : ''
-              }`}
-              title={verdictReason}
-            >
-              {reviewVerdict ? `${reviewVerdict === 'pass' ? '审核通过' : '审核打回'}：` : ''}
-              {firstLine(verdictReason)}
-            </div>
-          )}
-        </div>
-      );
-    }
-    const targetNode: DagNode =
-      node ??
-      ({
-        id: agent?.id ?? 'agent-unknown',
-        kind: 'agent',
-        title: agent?.roleLabel ?? '子 Agent',
-        status: 'failed',
-        ...(agent ? { agentId: agent.id } : {}),
-      } as DagNode);
-    const summary = node?.summary ?? agent?.summary;
-    const exitCode = diagnosis?.exitCode ?? agent?.exitCode;
-    const detail =
-      diagnosis?.detail ||
-      firstLine(agent?.error ?? '') ||
-      '未捕获到更多错误详情';
-    return (
-      <div
-        className={`fail-diag-card ${
-          diagnosis ? `cat-${diagnosis.category}` : ''
-        }`}
-      >
-        <div className="fail-diag-head">
-          <span className="fail-diag-cat danger">
-            {errorCategoryLabel(diagnosis?.category)}
-          </span>
-          <strong
-            className="fail-diag-title"
-            title={diagnosis?.title ?? detail}
-          >
-            {diagnosis?.title ?? '子 Agent 执行失败'}
-          </strong>
-          <span className="spacer" />
-          <span className={`badge status-${canonicalAgentStatus}`}>
-            {CANONICAL_STATUS_META[canonicalAgentStatus].label}
-          </span>
-          {reviewVerdict === 'pass' && (
-            <span className="verdict-badge verdict-badge-pass">审核通过</span>
-          )}
-          {reviewVerdict === 'reject' && (
-            <span className="verdict-badge verdict-badge-reject">审核打回</span>
-          )}
-          {reportedTo && (
-            <span className="verdict-badge verdict-badge-reported">
-              已汇报主控
-            </span>
-          )}
-          {exitCode !== undefined && (
-            <span className="fail-diag-exit">exit {exitCode}</span>
-          )}
-          {diagnosis && (
-            <span
-              className={`badge ${diagnosis.recoverable ? 'cheap' : 'over'}`}
-            >
-              {diagnosis.recoverable ? '可自愈' : '不可自愈'}
-            </span>
-          )}
-        </div>
-        <div className="fail-diag-label-row">
-          <span className="fail-diag-label">真实错误细节</span>
-          <span className="fail-diag-suggest">
-            建议动作：
-            {diagnosis?.suggestedAction === 'resume'
-              ? '接力续跑 (--resume)'
-              : diagnosis?.suggestedAction === 'retry'
-                ? '重新执行'
-                : diagnosis?.suggestedAction === 'configure_auth'
-                  ? '配置模型凭据'
-                  : '汇报主 AI 处理'}
-          </span>
-        </div>
-        {reviewVerdict && reviewReason && (
-          <div
-            className={`fail-diag-reason detail-review-reason ${reviewVerdict}`}
-            title={reviewReason}
-          >
-            {reviewVerdict === 'pass' ? '审核通过' : '审核打回'}：{reviewReason}
-          </div>
-        )}
-        <pre className="fail-diag-detail">{detail}</pre>
-        {summary && (
-          <details className="fail-diag-summary">
-            <summary>阶段性已产出汇报（非报错，与上方错误根因独立）</summary>
-            <pre className="fail-diag-summary-body">{summary}</pre>
-          </details>
-        )}
-        {agent && !replayReadOnly && (
-          <div className="fail-diag-actions">
-            {renderRetryButtons(targetNode, agent)}
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  /** v1.3.0：同重试链 Agent 分 Tab（第 1 次 / 第 2 次 … 一键切换查看每次尝试输入/输出/日志与失败原因） */
-  const renderRetryAttemptTabs = () => {
-    if (!detailAgent) return null;
-    const attempts = collectRetryAttempts(pipelineAgents, detailAgent.id);
-    if (attempts.length < 2) return null;
-    return (
-      <div
-        className="attempt-tabs retry-attempt-tabs"
-        role="tablist"
-        aria-label="同重试链历次尝试"
-      >
-        {attempts.map((attempt) => {
-          const active = attempt.id === detailAgent.id;
-          const tone =
-            attempt.status === 'failed'
-              ? 'fail'
-              : attempt.status === 'completed'
-                ? 'pass'
-                : '';
-          return (
-            <button
-              key={attempt.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              className={`attempt-tab ${tone} ${active ? 'active' : ''}`}
-              title={attempt.error || attempt.summary || attempt.label}
-              onClick={() => {
-                setSelectedAgentId(attempt.id);
-                const dagNode = (activeDag?.nodes ?? []).find(
-                  (n) => n.id === attempt.id || n.agentId === attempt.id,
-                );
-                setSelectedNodeId(dagNode?.id ?? attempt.id);
-                setDetailTab('stream');
-                setMidView('swarm');
-              }}
-            >
-              {attempt.label}
-            </button>
-          );
-        })}
-      </div>
-    );
-  };
-
-  /**
-   * v1.3.0：子 Agent 详情顶部「输入 / 输出 / 诊断」结构化概览区（在事件流筛选条上方）：
-   * - 失败原因置顶红色诊断卡（根因分类 + 真实错误 + 处置按钮）；
-   * - 上游指令（输入）agent.userPrompt：紧凑 2~3 行预览，可展开 / 「⤢ 弹窗阅读」；
-   * - 最终结论 / 审核意见（输出）agent.summary：审核节点高亮 审核通过 / 审核打回 + reviewReason；
-   * - 整区支持折叠，点击弹窗打开居中只读 TextViewerModal。
-   */
-  const renderAgentOverview = () => {
-    if (!detailAgent) return null;
-    const agentExt = detailAgent as AgentRunWithV110;
-    const nodeExt =
-      selectedDagNode?.kind === 'agent'
-        ? (selectedDagNode as DagNodeWithV110)
-        : undefined;
-    const userPrompt = (detailAgent.userPrompt ?? '').trim();
-    const summary = (detailAgent.summary ?? '').trim();
-    const reviewVerdict = nodeExt?.reviewVerdict ?? agentExt.reviewVerdict;
-    const reviewReason = deriveReviewReason({
-      reviewReason: nodeExt?.reviewReason ?? agentExt.reviewReason,
-      summary,
-      reviewVerdict,
-    });
-    const diagnosis =
-      detailAgent.failureDiagnosis ?? selectedDagNode?.failureDiagnosis;
-    const errorText = (detailAgent.error ?? '').trim();
-    const hasFailure = Boolean(diagnosis || errorText);
-    const hasOutput = Boolean(summary || reviewReason || reviewVerdict);
-    if (!hasFailure && !userPrompt && !hasOutput) return null;
-    const inputOpen = Boolean(overviewOpen.input);
-    const outputOpen = Boolean(overviewOpen.output);
-    const verdictLabel =
-      reviewVerdict === 'pass'
-        ? '审核通过'
-        : reviewVerdict === 'reject'
-          ? '审核打回'
-          : '';
-    const outputText =
-      summary ||
-      (reviewReason ? `${verdictLabel}：${reviewReason}` : '') ||
-      verdictLabel;
-    return (
-      <section
-        className={`agent-overview-card ${overviewCollapsed ? 'collapsed' : ''}`}
-        aria-label="输入 / 输出 / 诊断"
-      >
-        <div className="agent-overview-head">
-          <strong className="agent-overview-title">输入 / 输出 / 诊断</strong>
-          {reviewVerdict && (
-            <span
-              className={`verdict-badge ${
-                reviewVerdict === 'pass'
-                  ? 'verdict-badge-pass'
-                  : 'verdict-badge-reject'
-              }`}
-            >
-              {verdictLabel}
-            </span>
-          )}
-          <span className="spacer" />
-          <button
-            type="button"
-            className="overview-btn"
-            onClick={() => setOverviewCollapsed((v) => !v)}
-            title={overviewCollapsed ? '展开结构化概览' : '折叠结构化概览'}
-          >
-            {overviewCollapsed ? '▾ 展开' : '▴ 折叠'}
-          </button>
-        </div>
-        {!overviewCollapsed && (
-          <div className="agent-overview-body">
-            {hasFailure && (
-              <div className="overview-failure-card" role="alert">
-                <div className="overview-failure-head">
-                  <span className="fail-diag-cat danger">
-                    {errorCategoryLabel(
-                      diagnosis?.category ?? detailAgent.errorCategory,
-                    )}
-                  </span>
-                  <strong
-                    className="overview-failure-title"
-                    title={diagnosis?.title ?? errorText}
-                  >
-                    {diagnosis?.title ||
-                      (errorText ? firstLine(errorText) : '子 Agent 执行失败')}
-                  </strong>
-                  {diagnosis?.recoverable !== undefined && (
-                    <span
-                      className={`badge ${
-                        diagnosis.recoverable ? 'cheap' : 'over'
-                      }`}
-                    >
-                      {diagnosis.recoverable ? '可自愈' : '不可自愈'}
-                    </span>
-                  )}
-                  {detailAgent.exitCode !== undefined && (
-                    <span className="fail-diag-exit">
-                      exit {detailAgent.exitCode}
-                    </span>
-                  )}
-                </div>
-                <pre className="overview-failure-detail">
-                  {diagnosis?.detail || errorText || '未捕获到更多错误详情'}
-                </pre>
-                {selectedDagNode && !replayReadOnly && (
-                  <div className="overview-failure-actions">
-                    {renderRetryButtons(selectedDagNode, detailAgent)}
-                  </div>
-                )}
-              </div>
-            )}
-            {userPrompt && (
-              <div className="overview-block">
-                <div className="overview-block-head">
-                  <span className="overview-block-tag input">
-                    上游指令（输入）
-                  </span>
-                  <span className="spacer" />
-                  <button
-                    type="button"
-                    className="overview-btn"
-                    onClick={() =>
-                      setOverviewOpen((v) => ({ ...v, input: !v.input }))
-                    }
-                    title="展开 / 收起输入指令"
-                  >
-                    {inputOpen ? '收起' : '展开'}
-                  </button>
-                  <button
-                    type="button"
-                    className="overview-btn"
-                    onClick={() =>
-                      openTextViewer(
-                        `${
-                          detailAgentDisplayName || detailAgent.roleLabel
-                        } · 上游指令（输入）`,
-                        userPrompt,
-                        { markdown: true },
-                      )
-                    }
-                    title="弹窗阅读完整输入指令"
-                  >
-                    ⤢ 弹窗阅读
-                  </button>
-                </div>
-                <div
-                  className={`overview-block-text ${
-                    inputOpen ? 'expanded' : 'collapsed'
-                  }`}
-                  onClick={() =>
-                    setOverviewOpen((v) => ({ ...v, input: !v.input }))
-                  }
-                  title={inputOpen ? '点击收起' : '点击展开完整上游指令'}
-                >
-                  {userPrompt}
-                </div>
-              </div>
-            )}
-            {hasOutput && (
-              <div className="overview-block">
-                <div className="overview-block-head">
-                  <span className="overview-block-tag output">
-                    最终结论 / 审核意见（输出）
-                  </span>
-                  {reviewVerdict && (
-                    <span
-                      className={`verdict-badge ${
-                        reviewVerdict === 'pass'
-                          ? 'verdict-badge-pass'
-                          : 'verdict-badge-reject'
-                      }`}
-                    >
-                      {verdictLabel}
-                    </span>
-                  )}
-                  <span className="spacer" />
-                  <button
-                    type="button"
-                    className="overview-btn"
-                    onClick={() =>
-                      setOverviewOpen((v) => ({ ...v, output: !v.output }))
-                    }
-                    title="展开 / 收起最终结论"
-                  >
-                    {outputOpen ? '收起' : '展开'}
-                  </button>
-                  <button
-                    type="button"
-                    className="overview-btn"
-                    onClick={() =>
-                      openTextViewer(
-                        `${
-                          detailAgentDisplayName || detailAgent.roleLabel
-                        } · 最终结论 / 审核意见（输出）`,
-                        outputText,
-                        { markdown: true },
-                      )
-                    }
-                    title="弹窗阅读完整最终结论"
-                  >
-                    ⤢ 弹窗阅读
-                  </button>
-                </div>
-                {reviewVerdict && reviewReason && (
-                  <div
-                    className={`overview-review-reason ${reviewVerdict}`}
-                    title={reviewReason}
-                  >
-                    审核意见：{reviewReason}
-                  </div>
-                )}
-                <div
-                  className={`overview-block-text ${
-                    outputOpen ? 'expanded' : 'collapsed'
-                  }`}
-                  onClick={() =>
-                    setOverviewOpen((v) => ({ ...v, output: !v.output }))
-                  }
-                  title={outputOpen ? '点击收起' : '点击展开完整最终结论'}
-                >
-                  {outputText}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
-    );
-  };
-
-  /**
-   * v1.3.0 门禁节点专属详情：
-   * 直接展示命令 / 退出码 / 耗时 / 检查目标 Agent 列表 + 完整输出日志块（失败红色边框），
-   * 同一门禁多次执行时按 gateHistory 聚合分 Tab（第 1 次 (失败) | 第 2 次 (通过)），彻底替换无用占位。
-   */
-  const renderGateDetailPane = () => {
-    const node = selectedDagNode;
-    if (!node) return null;
-    const nodeExt = node as DagNodeWithV110;
-    const meta = node.meta ?? {};
-    const gateCommand = String(nodeExt.gateCommand ?? meta.command ?? '').trim();
-    const gateId = typeof meta.gateId === 'string' ? meta.gateId : '';
-    const matchingGates = (activePipeline?.gates ?? []).filter(
-      (g) =>
-        (gateId && g.id === gateId) ||
-        (gateCommand && g.command.trim() === gateCommand),
-    );
-    const gateName =
-      matchingGates.find((g) => typeof g.name === 'string' && g.name.trim())
-        ?.name ?? '';
-    const attempts = groupGateAttempts(
-      activePipeline,
-      gateName || gateCommand
-        ? {
-            ...(gateName ? { name: gateName } : {}),
-            ...(gateCommand ? { command: gateCommand } : {}),
-          }
-        : gateId
-          ? { id: gateId }
-          : {},
-    );
-    const metaPassed = meta.passed;
-    const gatePassed =
-      typeof nodeExt.gatePassed === 'boolean'
-        ? nodeExt.gatePassed
-        : metaPassed !== undefined
-          ? Boolean(metaPassed)
-          : normalizeNodeStatus(nodeExt.canonicalStatus ?? node.status) ===
-            'completed';
-    const fallbackExitCode =
-      nodeExt.gateExitCode ??
-      (typeof meta.exitCode === 'number' ? meta.exitCode : 0);
-    const fallbackDurationMs =
-      nodeExt.gateDurationMs ??
-      (typeof meta.durationMs === 'number'
-        ? meta.durationMs
-        : node.durationMs ?? 0);
-    const fallbackAttempt: GateAttemptTab = {
-      index: 1,
-      id: gateId || node.id,
-      ...(gateName ? { name: gateName } : {}),
-      command: gateCommand,
-      passed: gatePassed,
-      exitCode: fallbackExitCode,
-      durationMs: fallbackDurationMs,
-      outputTail: nodeExt.gateOutputTail ?? '',
-      targetAgentIds: Array.isArray(nodeExt.gateTargetAgentIds)
-        ? nodeExt.gateTargetAgentIds
-        : [],
-      ts: node.createdAt ?? '',
-      statusLabel: gatePassed ? '通过' : '失败',
-      label: `第 1 次 (${gatePassed ? '通过' : '失败'})`,
-    };
-    const list = attempts.length > 0 ? attempts : [fallbackAttempt];
-    const selected =
-      list.find((a) => `${a.id}#${a.index}` === gateAttemptKey) ??
-      list[list.length - 1]!;
-    const selectedGateKind = resolveGateKind({
-      gateKind:
-        selected.kind ?? nodeExt.gateKind ?? node.meta?.gateKind,
-      kind: node.meta?.kind,
-      name: selected.name ?? gateName,
-      command: selected.command || gateCommand,
-      title: node.title,
-    });
-    const selectedGateKindMeta = GATE_KIND_META[selectedGateKind];
-    const targetAgents = selected.targetAgentIds
-      .map((id) => pipelineAgents.find((a) => a.id === id))
-      .filter((a): a is AgentRunRecord => Boolean(a));
-
-    return (
-      <div className="stream-pane gate-detail-pane">
-        {renderSelectedNodeCard()}
-        <div className="gate-detail-wrap">
-          {list.length >= 2 && (
-            <div
-              className="attempt-tabs gate-attempt-tabs"
-              role="tablist"
-              aria-label="同名门禁历次执行"
-            >
-              {list.map((attempt) => {
-                const key = `${attempt.id}#${attempt.index}`;
-                const active = key === `${selected.id}#${selected.index}`;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    className={`attempt-tab ${
-                      attempt.passed ? 'pass' : 'fail'
-                    } ${active ? 'active' : ''}`}
-                    title={`${attempt.command} · exit ${attempt.exitCode} · ${formatGateDurationMs(attempt.durationMs)}${attempt.ts ? ` · ${attempt.ts}` : ''}`}
-                    onClick={() => setGateAttemptKey(key)}
-                  >
-                    {attempt.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          <div className="gate-detail-card">
-            <div className="gate-detail-row">
-              <span className="gate-detail-key">门禁命令</span>
-              <code className="gate-detail-command" title={selected.command}>
-                {selected.command || '（无命令记录）'}
-              </code>
-            </div>
-            <div className="gate-detail-grid">
-              <div className="gate-detail-metric">
-                <span>门禁层级</span>
-                <span
-                  className={`gate-kind-badge gate-kind-${selectedGateKind}`}
-                  title={`${selectedGateKindMeta.label}：${selectedGateKindMeta.description}`}
-                >
-                  {selectedGateKindMeta.label}
-                </span>
-              </div>
-              <div className="gate-detail-metric">
-                <span>结论</span>
-                <strong className={selected.passed ? 'ok' : 'bad'}>
-                  {selected.passed ? '门禁通过' : '门禁失败'}
-                </strong>
-              </div>
-              <div className="gate-detail-metric">
-                <span>退出码</span>
-                <strong>{selected.exitCode}</strong>
-              </div>
-              <div className="gate-detail-metric">
-                <span>耗时</span>
-                <strong>{formatGateDurationMs(selected.durationMs)}</strong>
-              </div>
-              {selected.name && (
-                <div className="gate-detail-metric">
-                  <span>门禁名</span>
-                  <strong title={selected.name}>{selected.name}</strong>
-                </div>
-              )}
-            </div>
-            {selected.targetAgentIds.length > 0 && (
-              <div className="gate-detail-targets">
-                <span className="gate-detail-key">检查目标 Agent</span>
-                <div className="gate-target-list">
-                  {selected.targetAgentIds.map((id) => {
-                    const matched = pipelineAgents.find((a) => a.id === id);
-                    const label = matched
-                      ? formatAgentDisplayName({
-                          displayName: (matched as AgentRunWithV110).displayName,
-                          roleLabel: matched.roleLabel,
-                          archetype: matched.archetype,
-                          isInternalBoss: (matched as AgentRunWithV110)
-                            .isInternalBoss,
-                          id: matched.id,
-                        })
-                      : id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        className="gate-target-chip"
-                        disabled={!matched}
-                        title={matched ? `点击直达 ${label}` : id}
-                        onClick={() => {
-                          if (!matched) return;
-                          setSelectedAgentId(matched.id);
-                          const targetDagNode = (activeDag?.nodes ?? []).find(
-                            (n) =>
-                              n.id === matched.id || n.agentId === matched.id,
-                          );
-                          setSelectedNodeId(targetDagNode?.id ?? matched.id);
-                          setDetailTab('stream');
-                          setMidView('swarm');
-                        }}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-                {targetAgents.length > 0 && (
-                  <span className="gate-target-count">
-                    共 {selected.targetAgentIds.length} 个检查目标
-                  </span>
-                )}
-              </div>
-            )}
-            <div className="gate-output-head">
-              <span className="gate-output-title">
-                门禁输出日志（完整失败原因）
-              </span>
-              <span className="spacer" />
-              <button
-                type="button"
-                className="overview-btn"
-                onClick={() =>
-                  openTextViewer(
-                    `门禁输出 · ${
-                      selected.name || selected.command || '0-Token 门禁'
-                    }`,
-                    selected.outputTail || '（本次门禁无输出日志）',
-                    { mono: true },
-                  )
-                }
-                title="弹窗阅读完整门禁输出"
-              >
-                ⤢ 弹窗阅读
-              </button>
-              <button
-                type="button"
-                className="overview-btn"
-                onClick={() =>
-                  copyText(
-                    selected.outputTail || '',
-                    '已复制门禁输出到剪贴板',
-                  )
-                }
-                title="一键复制完整门禁输出"
-              >
-                复制
-              </button>
-            </div>
-            <pre
-              className={`gate-output-block ${
-                selected.passed ? 'pass' : 'fail'
-              }`}
-            >
-              {selected.outputTail || '（本次门禁无输出日志）'}
-            </pre>
-          </div>
-          <div className="gate-detail-hint">
-            当前节点为 0-Token 确定性门禁，没有子 Agent 工具日志流；上方展示真实命令、退出码、耗时与完整失败输出。
-          </div>
-        </div>
-      </div>
-    );
-  };
+  const renderGateDetailPane = () => (
+    <GateDetailPane
+      node={selectedDagNode}
+      pipeline={activePipeline}
+      agents={pipelineAgents}
+      gateAttemptKey={gateAttemptKey}
+      onGateAttemptKeyChange={setGateAttemptKey}
+      onSelectTargetAgent={(agentId) => {
+        setSelectedAgentId(agentId);
+        const targetDagNode = (activeDag?.nodes ?? []).find(
+          (n) => n.id === agentId || n.agentId === agentId,
+        );
+        setSelectedNodeId(targetDagNode?.id ?? agentId);
+        setDetailTab('stream');
+        setMidView('swarm');
+      }}
+      onOpenTextViewer={openTextViewer}
+      onCopyText={copyText}
+    />
+  );
 
   /**
    * v1.3.0 待激活内部主 Agent（internal_boss 且 isVirtual=true）详情：
@@ -5333,47 +3805,25 @@ export function App(): React.ReactElement {
   };
 
   /**
-   * v1.1.0 外部主节点专属概览面板：
-   * 选中 external_host 时只展示主会话概览卡片 + 快速切换到本流水线的状态 / 测评标签，
-   * 绝不把其他子 Agent 的工具日志流与输入框错贴在外部主卡片下面；
-   * v1.3.0：移除混入其他历史的外部会话 Tab，统一改跳 AgentSidecar 总控。
+   * v1.1.0 外部主节点专属概览面板已抽至 components/ExternalHostPane.tsx：
+   * 保持主会话概览卡片 + 快速切换到本流水线状态 / 测评标签，清爽无空占位。
    */
   const renderExternalHostPane = () => {
+    if (!selectedDagNode) return null;
     return (
-      <div className="stream-pane external-host-pane">
-        {renderSelectedNodeCard()}
-        <div className="host-quick-actions">
-          <span className="spacer" />
-          <button
-            type="button"
-            onClick={() => {
-              setGlobalLaunchTab(undefined);
-              viewModeRef.current = 'global';
-              setViewMode('global');
-              if (capsRef.current.mode === 'http') syncUrlPipelineParam(undefined);
-            }}
-            title="打开 AgentSidecar 总控（查看全部会话与历史，绝不混入当前流水线）"
-          >
-            ⚙ 打开总控 →
-          </button>
-          <button
-            type="button"
-            className={detailTab === 'status' ? 'active' : ''}
-            onClick={() => setDetailTab('status')}
-            title="查看主模型 vs AgentSidecar 消耗账单与工作区改动"
-          >
-            状态与改动
-          </button>
-          <button
-            type="button"
-            className={detailTab === 'eval' ? 'active' : ''}
-            onClick={() => setDetailTab('eval')}
-            title="查看链路追踪 Span 与 0-Token 测评报告"
-          >
-            链路测评
-          </button>
-        </div>
-      </div>
+      <ExternalHostPane
+        node={selectedDagNode}
+        pipeline={activePipeline}
+        billing={workbenchBilling}
+        detailTab={detailTab}
+        onOpenGlobal={() => {
+          setGlobalLaunchTab(undefined);
+          viewModeRef.current = 'global';
+          setViewMode('global');
+          if (capsRef.current.mode === 'http') syncUrlPipelineParam(undefined);
+        }}
+        onSelectDetailTab={(tab) => setDetailTab(tab)}
+      />
     );
   };
 
@@ -5406,7 +3856,22 @@ export function App(): React.ReactElement {
       {renderRetryAttemptTabs()}
       {renderSelectedNodeCard()}
       {selectedIsVirtualBoss && renderVirtualBossDispatchPanel()}
-      {renderAgentOverview()}
+      <AgentOverview
+        node={selectedDagNode}
+        agent={detailAgent}
+        displayName={detailAgentDisplayName}
+        collapsed={overviewCollapsed}
+        open={overviewOpen}
+        onToggleCollapsed={() => setOverviewCollapsed((v) => !v)}
+        onToggleBlock={(block) =>
+          setOverviewOpen((v) =>
+            block === 'input'
+              ? { ...v, input: !v.input }
+              : { ...v, output: !v.output },
+          )
+        }
+        onOpenTextViewer={openTextViewer}
+      />
       {/* v1.1.0：内部主 Agent 已有运行记录时，在同一右侧详情内无缝内嵌派单 / 终审推送能力（不再有割裂特权栏） */}
       {selectedIsInternalBoss && internalBossAgent && (
         <div className="boss-embed-wrap">
@@ -5948,12 +4413,44 @@ export function App(): React.ReactElement {
           return 5;
       }
     };
-    const sortedAgents = [...pipelineAgents].sort((a, b) => {
-      const diff = statusRank(a.status) - statusRank(b.status);
-      if (diff !== 0) return diff;
-      return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
-    });
+    // 修复三层 Boss 模式边界：内部主 Agent 记录已单独渲染为顶部 Boss 条目，
+    // 遍历子 Agent 列表时跳过 isInternalBoss === true，避免出现两个「项目经理-Max」条目。
+    const sortedAgents = [...pipelineAgents]
+      .filter((a) => (a as AgentRunWithV110).isInternalBoss !== true)
+      .sort((a, b) => {
+        const diff = statusRank(a.status) - statusRank(b.status);
+        if (diff !== 0) return diff;
+        return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
+      });
     const dagNodes = activeDag?.nodes ?? [];
+    /**
+     * v2.2.2：当前流水线是否存在至少 1 个正在运行中的节点：
+     * - true（流水线正在干活）→ 运行中节点主焦点高亮 + 非活跃节点灰化降噪（悬停 / 选中自动恢复）；
+     * - false（全部节点已收尾）→ 不灰化，恢复正常全彩，方便整体复盘。
+     */
+    const hasRunningNodes =
+      dagNodes.some(
+        (n) =>
+          normalizeNodeStatus(
+            (n as DagNodeWithV110).canonicalStatus ?? n.status,
+          ) === 'running',
+      ) ||
+      pipelineAgents.some((a) => normalizeNodeStatus(a.status) === 'running');
+    const railActivityClass = (
+      status: string | undefined,
+      selected: boolean,
+    ): string => {
+      const selectClass = selected ? 'is-selected' : '';
+      if (!hasRunningNodes) return selectClass;
+      const canonical = normalizeNodeStatus(status);
+      const stateClass =
+        canonical === 'running'
+          ? 'rail-item-active-focus'
+          : canonical === 'failed'
+            ? 'rail-item-failed-muted'
+            : 'rail-item-inactive-dim';
+      return `${stateClass}${selected ? ' is-selected' : ''}`;
+    };
     const hostNode = dagNodes.find((n) => n.kind === 'external_host');
     const hostNodeExt = hostNode as DagNodeWithV110 | undefined;
     const hostLabel = hostNode
@@ -6097,7 +4594,11 @@ export function App(): React.ReactElement {
                 type="button"
                 className={`agent-rail-item agent-rail-host ${
                   selectedDagNode?.id === hostNode.id ? 'active' : ''
-                }`}
+                } ${railActivityClass(
+                  (hostNode as DagNodeWithV110).canonicalStatus ??
+                    hostNode.status,
+                  selectedDagNode?.id === hostNode.id,
+                )}`}
                 title={`外部宿主 · ${hostLabel.sessionName} · 宿主：${hostLabel.hostKindName} · ${statusLabel(
                   (hostNode as DagNodeWithV110).canonicalStatus ?? hostNode.status,
                 )}`}
@@ -6134,7 +4635,10 @@ export function App(): React.ReactElement {
                 type="button"
                 className={`agent-rail-item agent-rail-boss ${
                   bossVirtual ? 'agent-rail-boss-virtual' : ''
-                } ${selectedIsInternalBoss ? 'active' : ''}`}
+                } ${selectedIsInternalBoss ? 'active' : ''} ${railActivityClass(
+                  bossStatus,
+                  selectedIsInternalBoss,
+                )}`}
                 title={`${bossName} · ${
                   bossVirtual
                     ? '0 Token · 待激活'
@@ -6203,7 +4707,7 @@ export function App(): React.ReactElement {
                   type="button"
                   className={`agent-rail-item ${isBossRecord ? 'agent-rail-boss' : ''} ${
                     isActive ? 'active' : ''
-                  }`}
+                  } ${railActivityClass(agent.status, isActive)}`}
                   title={`${displayName} · ${statusLabel(agent.status)}${
                     verdictLabel ? ` · ${verdictLabel}` : ''
                   } · ${meta}`}
@@ -6257,7 +4761,10 @@ export function App(): React.ReactElement {
                   type="button"
                   className={`agent-rail-item agent-rail-other ${
                     selectedDagNode?.id === node.id ? 'active' : ''
-                  }`}
+                  } ${railActivityClass(
+                    canonical,
+                    selectedDagNode?.id === node.id,
+                  )}`}
                   title={`${nodeLabel} · ${statusLabel(canonical)} · ${gateVerdictLabel}`}
                   onClick={() => {
                     handleSelectDagNode(node);
@@ -7114,20 +5621,7 @@ export function App(): React.ReactElement {
 
       {/* v2.2.1：有代码改动但缺历史回归/功能验收门禁时的柔和琥珀提示（0 门禁 / 仅通过构建检查分别精准提示；通过任一深层门禁后自动消失） */}
       {!replay && activePipeline && showGateCoverageNotice && (
-        <div
-          className="gate-coverage-notice"
-          role="status"
-          title={
-            gateCoverageNotice.level === 'no_gate'
-              ? '存在代码改动但尚未运行任何门禁；建议补充或通过历史回归、功能验收门禁后再收口。'
-              : '当前通过的门禁仅覆盖构建 / 常规检查；建议补充或通过历史回归、功能验收门禁后再收口。'
-          }
-        >
-          <span className="gate-coverage-notice-dot" aria-hidden="true" />
-          <span className="gate-coverage-notice-text">
-            {gateCoverageNotice.message}
-          </span>
-        </div>
+        <GateCoverageNotice notice={gateCoverageNotice} />
       )}
 
       {/* 检测到服务重启回收的已暂停本地子 Agent：一键全部续跑（0 主 AI Token） */}

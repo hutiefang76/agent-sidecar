@@ -853,7 +853,7 @@ function formatPluginUpgradeText(
 /**
  * 构建宿主无关 MCP Server（同时支持 Antigravity MCP Apps、Codex CLI、Claude Code 等）
  */
-export function createPinhaofanMcpServer(
+export function createSidecarMcpServer(
   orchestrator: OrchestratorService,
   loadUiHtml: () => string,
   /** v2.1.1：可选 HTTP 桥句柄（用于查询在线 SSE 看板客户端数，实现 Codex 看板在线防重提示；缺省按 0 处理） */
@@ -3372,5 +3372,5 @@ export function createPinhaofanMcpServer(
   return server;
 }
 
-/** v2.0.0：新品牌别名（保留 createPinhaofanMcpServer 向后兼容旧调用方） */
-export const createSidecarMcpServer = createPinhaofanMcpServer;
+/** v2.3.0：标准新名 createSidecarMcpServer；保留旧名 createPinhaofanMcpServer 向后兼容旧调用方 */
+export const createPinhaofanMcpServer = createSidecarMcpServer;

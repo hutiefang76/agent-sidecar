@@ -98,6 +98,22 @@ export interface CliCloseContext {
   stderrText: string;
   hasNativeMetrics: boolean;
   stdoutBytes: number;
+  /** v2.2.2：进程终止信号（Node child.on('close') 的 signal，如 SIGKILL / SIGTERM / SIGINT） */
+  exitSignal?: string;
+}
+
+/** 将 Node 终止信号映射为通用 POSIX 退出码（如 SIGKILL → 137） */
+function signalExitCode(signal: string): number | undefined {
+  switch (signal.toUpperCase()) {
+    case 'SIGKILL':
+      return 137;
+    case 'SIGTERM':
+      return 143;
+    case 'SIGINT':
+      return 130;
+    default:
+      return undefined;
+  }
 }
 
 export interface CliProcessAttemptSpec {
@@ -300,24 +316,31 @@ export function runCliProcess(spec: CliProcessAttemptSpec): WorkerRunHandle {
         if (stderrText.length > 8000) stderrText = stderrText.slice(-6000);
       });
 
-      child.on('close', (code) => {
+      child.on('close', (code, signal) => {
         clearForceKill();
         currentChild = undefined;
         if (stdoutBuf.trim()) {
           onLine(stdoutBuf);
         }
-        const exitCode = aborted ? 130 : (code ?? 1);
+        // v2.2.2：透传进程终止信号，便于失败诊断精确区分“被外部/系统终止”
+        const exitSignal =
+          typeof signal === 'string' && signal.trim() ? signal.trim() : undefined;
+        const exitCode = aborted
+          ? 130
+          : (code ?? (exitSignal ? (signalExitCode(exitSignal) ?? 1) : 1));
         const closeExtra = onCloseBeforeResolve?.({
           exitCode,
           aborted,
           stderrText,
           hasNativeMetrics: nativeDetected(),
           stdoutBytes,
+          ...(exitSignal ? { exitSignal } : {}),
         });
         const extra: Partial<WorkerRunResult> =
           closeExtra !== null && typeof closeExtra === 'object' ? closeExtra : {};
         const result: WorkerRunResult = {
           exitCode,
+          ...(exitSignal ? { exitSignal } : {}),
           sessionId: spec.getSessionId?.() ?? extra.sessionId,
           summary: extra.summary,
           error:
@@ -325,6 +348,7 @@ export function runCliProcess(spec: CliProcessAttemptSpec): WorkerRunHandle {
               ? stderrText.trim().slice(-1000) || `${label} exited with code ${exitCode}`
               : undefined,
         };
+        if (extra.exitSignal !== undefined) result.exitSignal = extra.exitSignal;
         if (extra.sessionId !== undefined) result.sessionId = extra.sessionId;
         if (extra.summary !== undefined) result.summary = extra.summary;
         if (extra.error !== undefined) result.error = extra.error;

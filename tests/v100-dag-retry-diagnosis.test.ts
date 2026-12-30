@@ -158,18 +158,18 @@ function makePipeline(
   return { ...base, ...overrides } as PipelineRecord;
 }
 
-/* ------------------ 测试 1：版本号统一 2.2.1 ------------------ */
+/* ------------------ 测试 1：版本号统一 2.3.0 ------------------ */
 
-test('1. APP_VERSION === 2.2.1 且与 package.json、plugin/plugin.json 一致', () => {
+test('1. APP_VERSION === 2.3.0 且与 package.json、plugin/plugin.json 一致', () => {
   const pkg = JSON.parse(
     fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
   ) as { version: string };
   const plugin = JSON.parse(
     fs.readFileSync(new URL('../plugin/plugin.json', import.meta.url), 'utf8'),
   ) as { version: string };
-  assert.equal(APP_VERSION, '2.2.1');
-  assert.equal(pkg.version, '2.2.1');
-  assert.equal(plugin.version, '2.2.1');
+  assert.equal(APP_VERSION, '2.3.0');
+  assert.equal(pkg.version, '2.3.0');
+  assert.equal(plugin.version, '2.3.0');
 });
 
 /* ------------------ 测试 2：Reasonix 步数上限 + 长总结不混入错误 ------------------ */
@@ -234,7 +234,7 @@ test('2. parseReasonixStreamLine + diagnoseAgentFailure：Tool round limit reach
   assert.equal(diagnosis.hitStepLimit, true);
   assert.equal(diagnosis.recoverable, true);
   assert.equal(diagnosis.suggestedAction, 'resume');
-  assert.equal(diagnosis.title, '工具轮次达到上限（221 步）');
+  assert.equal(diagnosis.title, '达到工具轮次上限（已输出阶段性总结）');
   assert.match(diagnosis.detail, /Tool round limit reached/);
   assert.ok(!diagnosis.detail.includes('## 已完成阶段性修改'));
 
@@ -318,7 +318,7 @@ test('3. diagnoseAgentFailure 精确覆盖 auth_missing / lock_conflict / timeou
     stderrText: 'error: unknown option --max-rounds',
   });
   assert.equal(cliArgs.category, 'cli_args');
-  assert.equal(cliArgs.title, 'CLI 启动参数不兼容');
+  assert.equal(cliArgs.title, '命令行参数错误');
   assert.equal(cliArgs.recoverable, false);
   assert.equal(cliArgs.suggestedAction, 'report_host');
 
@@ -407,13 +407,13 @@ test('4. 首轮 step_limit 失败后自动派生独立 --resume 第 2 轮节点�
     assert.equal(node1!.failureDiagnosis?.hitStepLimit, true);
     assert.equal(node1!.failureDiagnosis?.recoverable, true);
     assert.equal(node1!.failureDiagnosis?.suggestedAction, 'resume');
-    assert.equal(node1!.failureDiagnosis?.title, '工具轮次达到上限（221 步）');
+    assert.equal(node1!.failureDiagnosis?.title, '达到工具轮次上限（已输出阶段性总结）');
     assert.equal(node1!.summary, LONG_SUMMARY, '阶段总结正文必须完整保留在 summary');
     assert.ok(
       !(node1!.error ?? '').includes('## 已完成阶段性修改'),
       'error 字段绝不能混入正常总结正文',
     );
-    assert.match(node1!.error ?? '', /工具轮次达到上限/);
+    assert.match(node1!.error ?? '', /达到工具轮次上限/);
     assert.equal(node1!.reportedTo, undefined);
 
     // 第 2 轮独立续跑节点：携带旧节点会话 --resume 接力

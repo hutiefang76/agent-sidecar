@@ -117,7 +117,7 @@ function findSlowestSpan(
   return slowest;
 }
 
-/* ------------------ 内置 5 条 0-Token 规则（每条 20 分，总满分 100） ------------------ */
+/* ------------------ 内置 6 条 0-Token 规则（每条 20 分，合计 120 分，overallScore 归一化为 0-100 百分制） ------------------ */
 
 /** 1) AgentSidecar 省流达成度：实测强模型占比 vs 目标占比 */
 const ratioAdherenceRule: EvalRule = {
@@ -382,8 +382,22 @@ const gateVerificationDepthRule: EvalRule = {
           '请补充运行历史回归单测（kind=regression）或功能/实机验收（kind=functional）',
       };
     }
+    const passedGates = gates.filter((g) => g.passed);
+    // v2.3.0：区分「门禁全部失败（未通过任何验证门禁）」与「仅通过 build/check」
+    if (passedGates.length === 0) {
+      return {
+        ruleId: 'gate_verification_depth',
+        label: '真门禁覆盖',
+        score: clampScore(maxScore - penalty, maxScore),
+        maxScore,
+        severity: 'warn',
+        detail: `已执行 ${gates.length} 条门禁但全部失败（未通过任何验证门禁）`,
+        suggestion:
+          '请先修复失败门禁，并补充运行历史回归单测（kind=regression）或功能/实机验收（kind=functional）',
+      };
+    }
     const passedKinds = new Set<GateKind>(
-      gates.filter((g) => g.passed).map((g) => resolveGateKind(g)),
+      passedGates.map((g) => resolveGateKind(g)),
     );
     if (passedKinds.has('regression') || passedKinds.has('functional')) {
       return {

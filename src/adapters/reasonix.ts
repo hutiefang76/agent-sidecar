@@ -107,7 +107,7 @@ export interface ReasonixParseState {
 
 /** 明确的引擎轮次上限信号（严格收窄，绝不误伤模型正常回复里提到的 step limit / max_steps） */
 const REASONIX_STEP_LIMIT_SIGNAL_RE =
-  /tool\s+round\s+limit\s+reached|max_tool_rounds|maximum\s+tool\s+rounds|max\s+steps?\s+reached|step\s+limit\s+reached|工具轮次(?:达到|超过?)上限/i;
+  /tool\s+round\s+limit\s+reached|max_tool_rounds|max(?:imum)?\s+tool\s+rounds|max\s+steps?\s+reached|step\s+limit\s+reached|工具轮次(?:达到|超过?)上限/i;
 
 function matchesReasonixStepLimitSignal(text: string): boolean {
   return REASONIX_STEP_LIMIT_SIGNAL_RE.test(text);
@@ -128,6 +128,8 @@ export function flushReasonixBuffers(
   }
   if ((target === 'all' || target === 'text') && state.pendingText.trim()) {
     const text = state.pendingText.trim();
+    // v2.2.2：真实 Reasonix 达到步数上限时会把提示拼在普通 assistant_msg 正文最开头
+    noteStepLimit(state, text);
     state.lastAssistantText = text;
     callbacks.onEvent({ kind: 'assistant_msg', title: '输出', text });
     state.pendingText = '';
@@ -139,6 +141,10 @@ function noteStepLimit(state: ReasonixParseState, text: string): void {
   if (!matchesReasonixStepLimitSignal(text)) return;
   state.hitStepLimit = true;
   if (state.stepLimitNotice) return;
+  if (/tool\s+round\s+limit\s+reached/i.test(text)) {
+    state.stepLimitNotice = 'Tool round limit reached';
+    return;
+  }
   const hitLine =
     text
       .split(/\r?\n/)
@@ -392,6 +398,7 @@ export function parseReasonixStreamLine(
     if (topCost) callbacks.onMetrics(topCost);
     const text = stringifyContent(obj.result);
     if (text) {
+      noteStepLimit(state, text);
       state.lastAssistantText = text;
       callbacks.onEvent({ kind: 'assistant_msg', title: '阶段汇报', text });
     }
@@ -420,6 +427,7 @@ export function parseReasonixStreamLine(
           text: JSON.stringify(input).slice(0, 600),
         });
       } else if (bt === 'text' && typeof block.text === 'string' && block.text.trim()) {
+        noteStepLimit(state, block.text);
         state.lastAssistantText = block.text.trim();
         callbacks.onEvent({ kind: 'assistant_msg', title: '输出', text: state.lastAssistantText });
       }
@@ -436,6 +444,8 @@ export function parseReasonixStreamLine(
   if (chunk) {
     flushReasonixBuffers(callbacks, state, 'thinking');
     state.pendingText += chunk;
+    // v2.2.2：助手普通文本开头含 Tool round limit reached 时立即标记步数上限
+    noteStepLimit(state, state.pendingText);
     if (state.pendingText.length >= 480 && state.pendingText.includes('\n')) {
       flushReasonixBuffers(callbacks, state, 'text');
     }
@@ -679,6 +689,7 @@ export class ReasonixAdapter implements WorkerAdapter {
         if (ctx.exitCode !== 0 && !ctx.aborted) {
           failureDiagnosis = diagnoseAgentFailure({
             exitCode: ctx.exitCode,
+            exitSignal: ctx.exitSignal,
             errorText: [state.stepLimitNotice, state.lastErrorText]
               .filter(Boolean)
               .join('\n'),

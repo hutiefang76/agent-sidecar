@@ -1,7 +1,7 @@
 # AgentSidecar（边车台）：架构设计、模块契约与安全规范
 
-> 版本：v2.0.0  
-> 本文档是 AgentSidecar（`agent-sidecar`，历史名 `agent-pinhaofan`）唯一权威的架构设计、模块契约与安全规范参考文档，沉淀 Phase 1 ~ Phase 9 与 v2.0.0 的全部现行设计。接口与行为均以 `src/` 源码为准；本文件与 `README.md`、`INSTALL.md`、`plugin/` 下规则或 Skill 如有出入，以本文件与源码为准。
+> 版本：v2.3.0  
+> 本文档是 AgentSidecar（`agent-sidecar`，历史名 `agent-pinhaofan`）唯一权威的架构设计、模块契约与安全规范参考文档，沉淀 Phase 1 ~ Phase 9 与 v2.0.0 ~ v2.3.0 的全部现行设计。接口与行为均以 `src/` 源码为准；本文件与 `README.md`、`INSTALL.md`、`plugin/` 下规则或 Skill 如有出入，以本文件与源码为准。
 
 ## 目录
 
@@ -98,6 +98,17 @@ flowchart LR
 - **双向兼容标识**：MCP Server 名新版为 `agent_sidecar`（Codex 段 `[mcp_servers.agent_sidecar]`、Claude `mcpServers.agent_sidecar`），安装器同时识别旧版 `agent_pinhaofan` 段并在 `--codex-apply` / `--codex-update` 时备份后原子迁移；`AGENTS.md` 围栏标记继续沿用 `<!-- agent-pinhaofan:start -->` / `<!-- agent-pinhaofan:end -->` 以避免用户规则出现重复块；`/api/health` 的 `app` 字段与 `scripts/install.mjs` 的健康探测同时接受 `agent-sidecar` 与旧值 `agent-pinhaofan`。
 - **Skill 更名**：新增 `plugin/skills/sidecar/SKILL.md`（完整操作手册）；`plugin/skills/pinhaofan/SKILL.md` 精简为兼容重定向提示，避免旧习惯失效。
 - **开源面向**：重写 `README.md` / `INSTALL.md`，新增 MIT `LICENSE`，`.gitignore` 忽略 `.workflow/`、`.tmp/`、`node_modules/`、`*.log`；文档与脚本不含任何个人路径、个人用户名、私人项目名、内网地址或真实 Token。
+
+### 1.5 v2.3.0 模块化目录结构
+
+v2.3.0 将总控与编排核心按职责拆分为高内聚子模块，对外导出与既有交互保持 100% 兼容：
+
+| 目录 / 文件 | 职责与组成 |
+| --- | --- |
+| `src/core/orchestrator/` | 编排内核按职责拆分的模块目录：状态机与生命周期、派发/等待/门禁交接、Boss 自适应与失败根因诊断支撑；保持既有编排器导出契约 |
+| `ui/components/` | 工作台通用 UI 组件目录：复用型交互组件（节点/门禁/诊断辅助）按职责独立维护 |
+| `ui/console/` | 总控台 Tab 与共享工具：`SessionsMasterDetailTab.tsx`（全部会话主从两栏 / Harness 筛选 / 三级排序 / 按会话定向清理）、`LocalAdaptersTab.tsx`（本机 Agent 矩阵 / 一键接入 / 安装命令复制 / Codex 同屏跟随地址）、`WorkflowPresetsPanel.tsx`（5 套内置流程谱系 / 拖拽编排 / 最多 5 套个人配置 / 一键恢复默认）、`shared.ts`（格式化、配置归一化与复制兜底） |
+| `ui/GlobalConsole.tsx` | 总控壳层与页签路由：保留总控跨 Tab 状态、「拼法与角色 / 治理与维护」页签、CLI 徽标 7 天静默契约，并继续导出 `hasNewerUiVersion`、`isServerVersionNewer`、`resolveCliInstallHint`、`CODEX_FOLLOW_URL` 等兼容接口 |
 
 ---
 
@@ -294,7 +305,7 @@ interface RunStore {
 | 11 | `session_import_digest` | `source`、`sessionId` | 读取指定外部会话的高压缩比摘要（`<= 600` 字，设计目标） |
 | 12 | `pipeline_run_loop` | `pipelineId?`、`title?`、`cwd?`、`profileId?`、`prompt`、`gateName`、`gateCommand`、`maxRepairRounds?`（默认 2，上限 5）、`skills?`、`reasoningEffort?`、`conversationId?`、`conversationTitle?` | 启动 0-Token 自治闭环（立即返回，不阻塞）：后台等待首轮 implement 子 Agent 终态 → 门禁 → 失败自动 repair（连续失败触发升级）→ 通过置 `completed` / 耗尽轮数置 `failed`；后台落盘 `summary.md` |
 | 13 | `monitor_sessions` | `activeOnly?`、`includeEval?`（默认附带）、`limit?` | 跨会话监控总览；总控关闭时返回“跨会话监控已关闭（可通过 telemetry_configure 开启）” |
-| 14 | `trace_eval_report` | `pipelineId?`（默认最近一条） | 返回链路 Span 瀑布摘要与 0-Token 测评报告（总分、5 项检查、告警、建议）；按 `traceEnabled` / `evalEnabled` 降级提示 |
+| 14 | `trace_eval_report` | `pipelineId?`（默认最近一条） | 返回链路 Span 瀑布摘要与 0-Token 测评报告（总分、6 项检查、告警、建议）；按 `traceEnabled` / `evalEnabled` 降级提示 |
 | 15 | `telemetry_configure` | `traceEnabled?`、`evalEnabled?`、`crossSessionMonitorEnabled?`、`supervisorEnabled?`、`governanceMode?`、`warnTokens?`、`askTokens?`、`blockTokens?`、`askDirectFiles?`、`blockDirectFiles?`、`stopGuardEnabled?`、`bypassConversationId?`、`clearBypassConversationId?` | 动态更新遥测开关、治理阈值与直改文件门禁，未传字段保持原值；返回配置摘要（含 `直改文件门禁：审批 ≥ X 文件 / 强拦 ≥ Y 文件` 与「主 AI 监督提醒：开/关」） |
 | 16 | `pipeline_close` | `pipelineId`、`status?`（`completed \| archived`，默认 `completed`）、`reason?` | 优雅停止仍在运行/排队的子 Agent 并置为 `aborted`，自动生成并原子落盘 `summary.md`，回写 `pipeline.summaryPath`；返回已停止子 Agent ID、`summary.md` 路径与总结正文 |
 | 17 | `pipeline_resume` | `pipelineId`、`agentIds?`、`prompt?` | 一键恢复 `paused` 的本地子 Agent，保留 `sessionId` 无损续跑；返回已恢复 / 已跳过清单 |

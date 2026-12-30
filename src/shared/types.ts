@@ -58,6 +58,9 @@ export type ErrorCategory =
   | 'lock_conflict'
   | 'cli_option'
   | 'cli_args'
+  | 'invalid_args'
+  | 'command_not_found'
+  | 'killed'
   | 'approval'
   | 'timeout'
   | 'rate_limit'
@@ -79,7 +82,7 @@ export type FailureSuggestedAction =
 /** 结构化失败诊断：严格区分真实根因与模型正常阶段汇报正文 */
 export interface FailureDiagnosis {
   category: ErrorCategory;
-  /** 一句话人话标题，如 "工具轮次达到上限（221 步）"、"缺少 DeepSeek 凭据" */
+  /** 一句话人话标题，如 "达到工具轮次上限（221 步）"、"缺少 DeepSeek 凭据" */
   title: string;
   /** 真实错误细节（stderr / 错误帧摘要，绝不拿模型正常总结正文冒充） */
   detail: string;
@@ -90,6 +93,10 @@ export interface FailureDiagnosis {
   suggestedAction: FailureSuggestedAction;
   /** 是否属于达到轮次上限但已产出阶段性进展 */
   hitStepLimit?: boolean;
+  /** v2.2.2：可直接展示的原始关键线索（如 Tool round limit reached (exit=1) / unknown option --foo / stderr 核心错误行） */
+  rawClue?: string;
+  /** v2.2.2：进程终止信号（如 SIGKILL / SIGTERM / SIGINT，若有） */
+  exitSignal?: string;
 }
 
 /** 节点自动容错配置（挂在 WorkbenchConfig 上，可选，默认 maxAutoRetries: 2） */

@@ -85,9 +85,7 @@ import {
 } from './analytics.js';
 import {
   createDefaultHostProbeRegistry,
-  isAntigravityConversationRunning,
   lookupAntigravityConversationTitle,
-  refreshAntigravityConversationTitles,
   resolveHostConversationTitle,
   type HostProbeRegistry,
 } from './host-probe.js';
@@ -109,7 +107,6 @@ import {
 } from './defaults.js';
 import { buildPipelineDag, HUMAN_CHAT_DISABLED_REASON } from './dag.js';
 import {
-  ROLE_NAME_POOLS,
   assignAgentDisplayName,
   fallbackDisplayNameForAgent,
   normalizeHarnessLabel,
@@ -131,8 +128,6 @@ import {
 import {
   PipelineEvaluator,
   buildCrossSessionMonitor,
-  hasSubstantiveCodeChange,
-  resolveGateKind,
 } from './evaluator.js';
 import { PromptPipeline } from './prompt-pipeline.js';
 import { computeRatioBreakdown, resolveRoleForPhase } from './routing.js';
@@ -149,13 +144,109 @@ import {
   ReasonixSessionSource,
   SessionHub,
   synthesizeAgentDigest,
-  synthesizePipelineDigest,
 } from './sessions.js';
 import { JsonlRunStore, type RunStore } from './store.js';
 import { PipelineTracer } from './tracer.js';
 import { applyLocalPluginUpgrade } from './updater.js';
+import {
+  buildBossConversationPrompt,
+  buildBossDispatchPrompt,
+  buildBossLoopSummary,
+  buildBossMemoryMarkdown,
+  buildBossReplyMessage,
+  buildBossRole,
+  createBossAgentRecord,
+  createIdleBossState,
+  extractBossMemorySummary,
+  nextBossMessageId,
+  normalizeBossAgentIdentity,
+  parseBossDirectives,
+  pickBossRoleFromConfig,
+  resolveBossReplyActions,
+  resolveBossReplyText,
+  selectAgentReplyFromEvents,
+  type AutonomousLoopResult,
+} from './orchestrator/boss-coordinator.js';
+import {
+  buildPipelineDigest,
+  buildPipelineSummaryMarkdown,
+  buildTeamRosterSummary,
+  computePipelineBilling,
+  isAgentEffectivelyRunning,
+  type EffectiveRunningOptions,
+} from './orchestrator/digest-builder.js';
+import {
+  applyAntigravityOfficialTitles,
+  detectCurrentHostKind,
+  filterPipelinesForScope,
+  normalizeAgentsRunningStatus,
+  normalizeFollowHostOption,
+  refreshAntigravityConversationTitlesInBackground,
+  resolvePipelineHostTitle,
+  resolveScopedConversationId,
+  resolveSnapshotFocus,
+} from './orchestrator/host-focus.js';
+import {
+  STEP_LIMIT_RESUME_PROMPT,
+  buildFreshSessionRetryNotice,
+  buildHostFailureReportText,
+  buildHostReportEvent,
+  buildPendingHostReport,
+  buildRepairPrompt,
+  buildRetryReportReason,
+  buildReviewPrompt,
+  buildReviewRepairPrompt,
+  describeGateCommands,
+  describeGatesForLog,
+  diagnoseAgentRecord,
+  diagnosisToErrorCategory,
+  extractReviewReason,
+  findLatestAutoRetryChild,
+  normalizeAutonomousGates,
+  normalizeMaxRepairRounds,
+  normalizeMaxReviewRounds,
+  parseReviewVerdict,
+  resolveChainOrigin,
+  resolveExplicitReviewVerdict,
+  resolveHostReportReason,
+  resolveRetryDecision,
+  shouldUseFreshSession,
+  summarizeAutonomousGateResults,
+} from './orchestrator/retry-policy.js';
 
 export type { HostKind, PipelineCleanupOptions };
+export type {
+  AutonomousLoopResult,
+  BossDispatchSpec,
+  ParsedBossDirectives,
+} from './orchestrator/boss-coordinator.js';
+export type { ReviewVerdict } from './orchestrator/retry-policy.js';
+export type { EffectiveRunningOptions } from './orchestrator/digest-builder.js';
+export {
+  DEFAULT_AUTONOMOUS_MAX_REPAIR_ROUNDS,
+  DEFAULT_AUTONOMOUS_MAX_REVIEW_ROUNDS,
+  MAX_AUTONOMOUS_REPAIR_ROUNDS_LIMIT,
+  MAX_AUTONOMOUS_REVIEW_ROUNDS_LIMIT,
+  REVIEW_REASON_MAX_CHARS,
+  extractReviewReason,
+  normalizeMaxRepairRounds,
+  normalizeMaxReviewRounds,
+  parseReviewVerdict,
+  resolveExplicitReviewVerdict,
+} from './orchestrator/retry-policy.js';
+export {
+  STALE_RUNNING_AGENT_MS,
+  buildTeamRosterSummary,
+  computePipelineBilling,
+  formatActiveWorkflowPresetHint,
+  formatTeamRosterDigestSection,
+  isAgentEffectivelyRunning,
+} from './orchestrator/digest-builder.js';
+export {
+  defaultInternalBossDisplayName,
+  parseBossDirectives,
+} from './orchestrator/boss-coordinator.js';
+export { detectCurrentHostKind } from './orchestrator/host-focus.js';
 
 export interface OrchestratorOptions {
   store?: RunStore;
@@ -178,714 +269,6 @@ export interface OrchestratorOptions {
   skipOrphanReconcile?: boolean;
   /** v1.0.0：节点级自动重试的短退避延迟（毫秒），默认 1500，单测可注入短延迟 */
   autoRetryBackoffMs?: number;
-}
-
-/** 自治闭环默认最大修复轮数 */
-export const DEFAULT_AUTONOMOUS_MAX_REPAIR_ROUNDS = 2;
-/** 自治闭环最大修复轮数上限 */
-export const MAX_AUTONOMOUS_REPAIR_ROUNDS_LIMIT = 5;
-
-/** 归一化自治闭环最大修复轮数：默认 2，上限 5 */
-export function normalizeMaxRepairRounds(value?: number): number {
-  if (value === undefined || !Number.isFinite(value)) {
-    return DEFAULT_AUTONOMOUS_MAX_REPAIR_ROUNDS;
-  }
-  return Math.min(Math.max(Math.trunc(value), 0), MAX_AUTONOMOUS_REPAIR_ROUNDS_LIMIT);
-}
-
-/** 自治闭环默认最大自动审核轮数 */
-export const DEFAULT_AUTONOMOUS_MAX_REVIEW_ROUNDS = 1;
-/** 自治闭环最大自动审核轮数上限 */
-export const MAX_AUTONOMOUS_REVIEW_ROUNDS_LIMIT = 3;
-
-/** 归一化自治闭环最大自动审核轮数：默认 1，上限 3，允许 0 关闭 */
-export function normalizeMaxReviewRounds(value?: number): number {
-  if (value === undefined || !Number.isFinite(value)) {
-    return DEFAULT_AUTONOMOUS_MAX_REVIEW_ROUNDS;
-  }
-  return Math.min(
-    Math.max(Math.trunc(value), 0),
-    MAX_AUTONOMOUS_REVIEW_ROUNDS_LIMIT,
-  );
-}
-
-/**
- * v1.6.0：内部主 Agent 默认拟人名（未激活真实 Boss 时固定为 项目经理-Max），
- * 与 DAG 中 internal_boss 虚拟节点的展示名保持同一真源口径。
- */
-export function defaultInternalBossDisplayName(): string {
-  const pool = ROLE_NAME_POOLS.boss;
-  return `${pool.prefix}-${pool.names[0] ?? 'Max'}`;
-}
-
-const ROSTER_STATUS_LABELS: Record<AgentRunStatus, string> = {
-  queued: '排队中',
-  running: '执行中',
-  waiting_host: '等待主控处理',
-  paused: '已暂停',
-  completed: '执行结束',
-  failed: '失败',
-  aborted: '已中止',
-};
-
-/** 花名册里的外部主展示名（与 DAG 外部主 harness 口径一致） */
-function rosterHostLabel(hostKind?: string): string {
-  const raw = (hostKind ?? '').trim();
-  const kind = raw.toLowerCase();
-  if (kind.includes('codex')) return 'Codex';
-  if (kind.includes('antigravity')) return 'Antigravity';
-  if (kind === 'external-manager') return '外部主 Agent';
-  return raw || '宿主主会话';
-}
-
-function sortAgentsByCreatedAt(agents: AgentRunRecord[]): AgentRunRecord[] {
-  return [...agents].sort((a, b) => {
-    const ta = Date.parse(a.createdAt ?? '');
-    const tb = Date.parse(b.createdAt ?? '');
-    const diff = (Number.isFinite(ta) ? ta : 0) - (Number.isFinite(tb) ? tb : 0);
-    if (diff !== 0) return diff;
-    return (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
-  });
-}
-
-/**
- * v1.6.0：生成紧凑 1~2 行团队花名册（全员互知人名，0-Token 纯函数）：
- * - 标注外部主、内部主（未激活真实 Boss 时为 项目经理-Max）与流水线内各子 Agent 的拟人名/阶段/状态；
- * - 传入 currentAgentId 时追加「你的称呼：xxx」，让子 Agent 明确自己的拟人名。
- */
-export function buildTeamRosterSummary(
-  pipeline: PipelineRecord,
-  agents: AgentRunRecord[],
-  bossAgent?: AgentRunRecord | null,
-  currentAgentId?: string,
-): string {
-  const hostLabel = rosterHostLabel(pipeline.hostKind);
-  const bossRecord =
-    bossAgent ?? agents.find((agent) => agent.isInternalBoss === true);
-  const bossName =
-    (typeof bossRecord?.displayName === 'string' && bossRecord.displayName.trim()) ||
-    defaultInternalBossDisplayName();
-  const usedNames: string[] = [];
-  const memberParts: string[] = [];
-  let currentName: string | undefined;
-  for (const agent of sortAgentsByCreatedAt(agents)) {
-    if (
-      agent.isInternalBoss === true ||
-      (bossRecord && agent.id === bossRecord.id)
-    ) {
-      continue;
-    }
-    const displayName = fallbackDisplayNameForAgent(agent, usedNames);
-    usedNames.push(displayName);
-    if (currentAgentId && agent.id === currentAgentId) {
-      currentName = displayName;
-    }
-    const statusLabel = ROSTER_STATUS_LABELS[agent.status] ?? agent.status;
-    memberParts.push(`${displayName}(${agent.phase}/${statusLabel})`);
-  }
-  const members =
-    memberParts.length > 0 ? memberParts.join('、') : '暂无已派发子 Agent';
-  const head = `团队花名册：外部主(${hostLabel}) | 内部主=${bossName} | 成员：${members}`;
-  return currentName ? `${head}；你的称呼：${currentName}` : head;
-}
-
-/** v1.6.0：供 pipeline_digest 展示的团队花名册段落（内部主 + 每个子 Agent 拟人名与 ID） */
-export function formatTeamRosterDigestSection(
-  pipeline: PipelineRecord,
-  agents: AgentRunRecord[],
-): string {
-  const bossAgent = agents.find((agent) => agent.isInternalBoss === true);
-  const bossName =
-    (typeof bossAgent?.displayName === 'string' && bossAgent.displayName.trim()) ||
-    defaultInternalBossDisplayName();
-  const lines: string[] = [
-    '\n\n## 团队花名册（全员互知人名）',
-    `内部主：${bossName} | 外部主：${rosterHostLabel(pipeline.hostKind)}`,
-  ];
-  const usedNames: string[] = [];
-  const children = sortAgentsByCreatedAt(agents).filter(
-    (agent) => agent.isInternalBoss !== true,
-  );
-  for (const agent of children.slice(0, 12)) {
-    const displayName = fallbackDisplayNameForAgent(agent, usedNames);
-    usedNames.push(displayName);
-    const statusLabel = ROSTER_STATUS_LABELS[agent.status] ?? agent.status;
-    lines.push(
-      `- [${agent.status}] ${displayName} (${agent.id}) | ${agent.phase}/${statusLabel}`,
-    );
-  }
-  if (children.length > 12) {
-    lines.push(`- …另有 ${children.length - 12} 个子 Agent`);
-  }
-  return lines.join('\n');
-}
-
-/**
- * v1.4.0：读取当前激活流程预设并生成紧凑步骤指引（1~2 行），
- * 过滤 enabled === false 的步骤，供主 AI 在创建/查看流水线时自动遵循总控拖拽的流程预设。
- */
-export function formatActiveWorkflowPresetHint(
-  config: WorkbenchConfig,
-): string | undefined {
-  if (!config || typeof config !== 'object') return undefined;
-  const presets = normalizeWorkflowPresets(config.workflowPresets);
-  const activeId = resolveActiveWorkflowPresetId(
-    presets,
-    config.activeWorkflowPresetId,
-  );
-  const preset = presets.find((item) => item.id === activeId);
-  if (!preset) return undefined;
-  const steps = preset.steps.filter((step) => step.enabled !== false);
-  if (steps.length === 0) return undefined;
-  const chain = steps
-    .map((step, index) => {
-      const pattern = step.taskPattern ? `/${step.taskPattern}` : '';
-      return `${index + 1}. ${step.label}(${step.phase}${pattern})`;
-    })
-    .join(' → ');
-  return `当前激活流程预设「${preset.name}」：${chain}`;
-}
-
-/** 自治闭环启动结果（审核闭环状态由后台异步原地回填） */
-export interface AutonomousLoopResult {
-  pipeline: PipelineRecord;
-  initialAgentId: string;
-  reviewEnabled?: boolean;
-  reviewRoundsUsed?: number;
-  reviewPassed?: boolean;
-  reviewAgentIds?: string[];
-  reviewVerdictSummary?: string;
-  waitingHostReview?: boolean;
-}
-
-/** 0-Token 审核结论 */
-export interface ReviewVerdict {
-  passed: boolean;
-  blockingFindings: string;
-  reason: string;
-}
-
-const REVIEW_VERDICT_PASS_PATTERN = /VERDICT\s*[:：]\s*PASS\b/i;
-const REVIEW_VERDICT_REJECT_PATTERN = /VERDICT\s*[:：]\s*REJECT\b/i;
-const REVIEW_NEGATION_PREFIX_PATTERN =
-  /^(?:无|没有|未发现|未检测到|未见|不存在|暂无|零|0\s*(?:个|项|条)?|none\b|no\b|n\/a\b)/iu;
-const REVIEW_NEGATION_FOLLOW_PATTERN =
-  /^(?:[\s:：,，。.;；\-—]*(?:任何|明显|实质性|严重|阻塞性?|阻断性?)?[\s]*)?(?:P[01](?:\s*[\/、,，和与&]\s*P[01])?|阻塞|阻断|缺陷|问题|发现|异常|项|条|个|\bblocking\b|\bfindings?\b|$)/iu;
-const REVIEW_P0P1_ITEM_PATTERN =
-  /^(?:P[01](?:\s*[\/、,，和与&]\s*P[01])?)(?=\s|[:：\-—.|*）)\]】]|$)/iu;
-const REVIEW_P0P1_LABEL_PATTERN =
-  /^(?:(?:阻塞性?|阻断性?)?(?:缺陷|问题|清单|项)(?:清单)?|blocking\s+findings?|findings?)[\s:：\-—]*/iu;
-
-/** 判断 P0/P1 条目内容是否为“无 / 没有 / 0 个”等否定表述 */
-function isNegatedReviewContent(raw: string): boolean {
-  const cleaned = raw
-    .trim()
-    .replace(/^[\s:：\-—*•·|]+/, '')
-    .replace(/^[（(\[【]\s*/, '')
-    .replace(/[）)\]】]\s*$/, '')
-    .trim();
-  if (!cleaned) return true;
-  const prefix = REVIEW_NEGATION_PREFIX_PATTERN.exec(cleaned);
-  if (!prefix) return false;
-  const rest = cleaned.slice(prefix[0].length);
-  return REVIEW_NEGATION_FOLLOW_PATTERN.test(rest);
-}
-
-/** 去掉标题 / 列表 / 加粗等 Markdown 装饰，便于识别 P0/P1 条目行 */
-function stripReviewMarkdownDecorations(line: string): string {
-  let s = line.trim();
-  s = s.replace(/^#{1,6}\s*/, '');
-  s = s.replace(/^(?:[-*+•·]|\d+[.)、])\s+/, '');
-  s = s.replace(/^(?:\*\*|__|\[)+/, '');
-  return s.trim();
-}
-
-/**
- * 0-Token 审核结论解析器（纯函数）：
- * 1. 明确的 VERDICT: PASS（且不含 VERDICT: REJECT）直接通过；
- * 2. 明确的 VERDICT: REJECT 直接打回；
- * 3. 否则智能检测是否存在实质性 P0/P1 阻塞条目，排除“无 P0/P1 / 0 个 P0 / 无阻塞项”等否定句；
- *    未发现阻塞项时默认通过。
- */
-export function parseReviewVerdict(text: string): ReviewVerdict {
-  const raw = typeof text === 'string' ? text : '';
-  const hasPass = REVIEW_VERDICT_PASS_PATTERN.test(raw);
-  const hasReject = REVIEW_VERDICT_REJECT_PATTERN.test(raw);
-
-  const lines = raw.split(/\r?\n/);
-  const findings: string[] = [];
-  let pending:
-    | { markerLine: string; contentLines: string[] }
-    | undefined = undefined;
-
-  const flushPending = (): void => {
-    if (!pending) return;
-    const significant = pending.contentLines.filter((l) => l.trim().length > 0);
-    const nonNegated = significant.filter(
-      (l) => !isNegatedReviewContent(stripReviewMarkdownDecorations(l)),
-    );
-    if (nonNegated.length > 0) {
-      findings.push(`${pending.markerLine}\n${nonNegated.join('\n')}`);
-    }
-    pending = undefined;
-  };
-
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-    const isHeading = /^#{1,6}\s/.test(trimmed);
-    const cleaned = stripReviewMarkdownDecorations(rawLine);
-    const markerMatch = REVIEW_P0P1_ITEM_PATTERN.exec(cleaned);
-    if (markerMatch) {
-      flushPending();
-      let rest = cleaned
-        .slice(markerMatch[0].length)
-        .replace(/^[\s:：\-—*•·|）)\]]+/, '')
-        .trim();
-      const labelMatch = REVIEW_P0P1_LABEL_PATTERN.exec(rest);
-      if (labelMatch) {
-        rest = rest
-          .slice(labelMatch[0].length)
-          .replace(/^[\s:：\-—*•·|）)\]]+/, '')
-          .trim();
-      }
-      if (!rest) {
-        pending = { markerLine: cleaned.trim(), contentLines: [] };
-        continue;
-      }
-      if (!isNegatedReviewContent(rest)) {
-        findings.push(rawLine.trim());
-      }
-      continue;
-    }
-    if (pending) {
-      if (isHeading) {
-        flushPending();
-        continue;
-      }
-      if (!trimmed) continue;
-      pending.contentLines.push(rawLine);
-    }
-  }
-  flushPending();
-
-  if (hasPass && !hasReject) {
-    return {
-      passed: true,
-      blockingFindings: '',
-      reason: '审核结论明确输出 VERDICT: PASS',
-    };
-  }
-  if (hasReject) {
-    const blocking =
-      findings.join('\n').trim() || raw.trim().slice(0, 1500);
-    return {
-      passed: false,
-      blockingFindings: blocking.slice(0, 2000),
-      reason: '审核结论明确输出 VERDICT: REJECT',
-    };
-  }
-  if (findings.length > 0) {
-    return {
-      passed: false,
-      blockingFindings: findings.join('\n').trim().slice(0, 2000),
-      reason: `检测到 ${findings.length} 条实质性 P0/P1 阻塞缺陷`,
-    };
-  }
-  return {
-    passed: true,
-    blockingFindings: '',
-    reason: '未检测到 P0/P1 阻塞缺陷，默认通过',
-  };
-}
-
-/**
- * v1.2.0：从审核子 Agent 总结中解析「明确」审核结论：
- * - 明确输出 VERDICT: REJECT，或存在实质性 P0/P1 阻塞缺陷 → 'reject'；
- * - 明确输出 VERDICT: PASS（且非 REJECT）→ 'pass'；
- * - 其余情况（未明确输出结论且无 P0/P1 缺陷）→ undefined（不落盘）。
- */
-export function resolveExplicitReviewVerdict(
-  summary: string,
-): 'pass' | 'reject' | undefined {
-  const text = typeof summary === 'string' ? summary.trim() : '';
-  if (!text) return undefined;
-  const hasReject = REVIEW_VERDICT_REJECT_PATTERN.test(text);
-  const hasPass = REVIEW_VERDICT_PASS_PATTERN.test(text);
-  const verdict = parseReviewVerdict(text);
-  if (hasReject || verdict.blockingFindings.trim().length > 0) return 'reject';
-  if (hasPass) return 'pass';
-  return undefined;
-}
-
-/** v1.3.0：审核原因摘要最大长度（字符） */
-export const REVIEW_REASON_MAX_CHARS = 240;
-
-/** 清洗审核文本中的 Markdown 装饰符号与多余空白 */
-function cleanReviewReasonText(input: string): string {
-  let s = typeof input === 'string' ? input : '';
-  s = s.replace(/```[\s\S]*?```/g, ' ');
-  s = s.replace(/`([^`]*)`/g, '$1');
-  s = s.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ');
-  s = s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
-  s = s.replace(/\r/g, '');
-  s = s.replace(/^[ \t]{0,3}#{1,6}[ \t]*/gm, '');
-  s = s.replace(/\*\*([^*]+)\*\*/g, '$1');
-  s = s.replace(/__([^_]+)__/g, '$1');
-  s = s.replace(/^[ \t]*(?:[-*+•·]|\d+[.)、])[ \t]+/gm, '');
-  s = s.replace(/^[\s>*_`~|#>]+/gm, '');
-  s = s.replace(/[\s*_`~|]+$/gm, '');
-  s = s.replace(/[ \t]+/g, ' ');
-  s = s.replace(/\n{2,}/g, '\n');
-  return s.trim();
-}
-
-/** 从门禁/审核文本中提取第一条实质性阻塞条目摘要（跳过标题与 VERDICT 行） */
-function firstBlockingFindingSummary(blockingFindings: string): string {
-  const rawLines = typeof blockingFindings === 'string' ? blockingFindings.split(/\r?\n/) : [];
-  for (const rawLine of rawLines) {
-    const trimmed = rawLine.trim();
-    if (!trimmed) continue;
-    if (/^#{1,6}\s/.test(trimmed)) continue;
-    if (/^VERDICT\s*[:：]/i.test(trimmed)) continue;
-    if (/^[-*_]{3,}$/.test(trimmed)) continue;
-    const cleaned = cleanReviewReasonText(trimmed).replace(/\s+/g, ' ').trim();
-    if (!cleaned) continue;
-    if (!/[\p{L}\p{N}]/u.test(cleaned)) continue;
-    return cleaned;
-  }
-  return '';
-}
-
-/** 提取结论正文首句（跳过 VERDICT 行与标题行） */
-function firstConclusionSentence(text: string): string {
-  const cleaned = cleanReviewReasonText(text);
-  for (const rawLine of cleaned.split('\n')) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    if (/^VERDICT\s*[:：]/i.test(line)) continue;
-    const match = /[^。！？!?；;]+[。！？!?；;]?/.exec(line);
-    const sentence = (match ? match[0] : line).trim();
-    if (sentence && /[\p{L}\p{N}]/u.test(sentence)) return sentence;
-  }
-  return '';
-}
-
-/**
- * v1.3.0：从审核子 Agent 总结中提取简洁审核原因摘要（<= 240 字，清洗多余 Markdown 符号）：
- * 优先取 P0/P1 阻塞条目摘要，其次 verdict.reason，最后结论正文首句。
- */
-export function extractReviewReason(summary: string): string {
-  const text = typeof summary === 'string' ? summary : '';
-  if (!text.trim()) return '';
-  const verdict = parseReviewVerdict(text);
-  const candidates: string[] = [];
-  const blocking = verdict.blockingFindings.trim();
-  if (blocking) {
-    const firstFinding = firstBlockingFindingSummary(blocking);
-    if (firstFinding) candidates.push(firstFinding);
-  }
-  if (verdict.reason) {
-    const cleanedReason = cleanReviewReasonText(verdict.reason)
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (cleanedReason) candidates.push(cleanedReason);
-  }
-  const conclusion = firstConclusionSentence(text);
-  if (conclusion) candidates.push(conclusion);
-  for (const candidate of candidates) {
-    const oneLine = candidate.replace(/\s+/g, ' ').trim();
-    if (!oneLine) continue;
-    if (oneLine.length <= REVIEW_REASON_MAX_CHARS) return oneLine;
-    return `${oneLine.slice(0, REVIEW_REASON_MAX_CHARS - 1).trimEnd()}…`;
-  }
-  return '';
-}
-
-/** 汇总自治闭环门禁：支持多门禁数组，兼容原有单 gateName/gateCommand 入参 */
-function normalizeAutonomousGates(input: {
-  gateName?: string;
-  gateCommand?: string;
-  gateCommands?: Array<{ name: string; command: string }>;
-}): Array<{ name: string; command: string }> {
-  const gates: Array<{ name: string; command: string }> = [];
-  if (Array.isArray(input.gateCommands)) {
-    for (const gate of input.gateCommands) {
-      if (!gate || typeof gate.name !== 'string' || typeof gate.command !== 'string') {
-        continue;
-      }
-      const name = gate.name.trim();
-      const command = gate.command.trim();
-      if (!name || !command) continue;
-      gates.push({ name, command });
-    }
-  }
-  if (
-    gates.length === 0 &&
-    typeof input.gateName === 'string' &&
-    input.gateName.trim() &&
-    typeof input.gateCommand === 'string' &&
-    input.gateCommand.trim()
-  ) {
-    gates.push({
-      name: input.gateName.trim(),
-      command: input.gateCommand.trim(),
-    });
-  }
-  return gates;
-}
-
-/** 内部主 Agent（Boss Agent）解析出的派单指令 */
-export interface BossDispatchSpec {
-  title?: string;
-  prompt: string;
-  gateCommands?: Array<{ name: string; command: string }>;
-  enableAutoReview?: boolean;
-}
-
-export interface ParsedBossDirectives {
-  dispatchSpec?: BossDispatchSpec;
-  escalateReason?: string;
-  memorySummary?: string;
-}
-
-const BOSS_DISPATCH_FENCE_PATTERN =
-  /```[ \t]*pinhaofan-dispatch\b[ \t]*\r?\n?([\s\S]*?)```/gi;
-const BOSS_ESCALATE_PATTERN =
-  /ESCALATE_HOST[ \t]*[:：][ \t]*(?:([^\r\n]+)|(?:\r?\n)+[ \t]*([^\r\n]+))/i;
-const BOSS_MEMORY_HEADING_PATTERN =
-  /(?:^|\n)#{1,3}[ \t]*需求与进展摘要[^\r\n]*(?:\r?\n|$)/;
-/** boss-memory.md 标题兼容：同时识别新版「内部主 Agent」与历史「内部老大」标题 */
-const BOSS_MEMORY_TITLE_PATTERN =
-  /(?:^|\n)#{1,3}[ \t]*(?:内部老大|内部主[ \t]*Agent)[ \t]*需求与进展记忆[^\r\n]*(?:\r?\n|$)/;
-const BOSS_NEXT_HEADING_PATTERN = /\r?\n#{1,3}[ \t]+\S/;
-
-/**
- * 0-Token 内部主 Agent 指令解析器（纯函数，强容错绝不抛异常）：
- * 1. 提取 ```pinhaofan-dispatch ... ``` 代码块内的 JSON（校验 prompt，过滤合法 gateCommands）；
- * 2. 提取 ESCALATE_HOST: 后的首段原因文本；
- * 3. 提取 `## 需求与进展摘要` 段落（缺失时回退正文前 800 字）作为 memorySummary。
- */
-export function parseBossDirectives(text: string): ParsedBossDirectives {
-  const raw = typeof text === 'string' ? text : '';
-  const parsed: ParsedBossDirectives = {};
-  if (!raw.trim()) return parsed;
-  try {
-    BOSS_DISPATCH_FENCE_PATTERN.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = BOSS_DISPATCH_FENCE_PATTERN.exec(raw)) !== null) {
-      const jsonText = (match[1] ?? '').trim();
-      if (!jsonText) continue;
-      try {
-        const data = JSON.parse(jsonText) as unknown;
-        if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
-        const record = data as Record<string, unknown>;
-        const prompt =
-          typeof record.prompt === 'string' ? record.prompt.trim() : '';
-        if (!prompt) continue;
-        const spec: BossDispatchSpec = { prompt };
-        if (typeof record.title === 'string' && record.title.trim()) {
-          spec.title = record.title.trim();
-        }
-        if (Array.isArray(record.gateCommands)) {
-          const gates: Array<{ name: string; command: string }> = [];
-          for (const item of record.gateCommands) {
-            if (!item || typeof item !== 'object') continue;
-            const gate = item as Record<string, unknown>;
-            const name = typeof gate.name === 'string' ? gate.name.trim() : '';
-            const command =
-              typeof gate.command === 'string' ? gate.command.trim() : '';
-            if (name && command) gates.push({ name, command });
-          }
-          if (gates.length > 0) spec.gateCommands = gates;
-        }
-        if (typeof record.enableAutoReview === 'boolean') {
-          spec.enableAutoReview = record.enableAutoReview;
-        }
-        parsed.dispatchSpec = spec;
-        break;
-      } catch {
-        // 忽略畸形 JSON 代码块，继续尝试后续代码块
-      }
-    }
-
-    const escalateMatch = BOSS_ESCALATE_PATTERN.exec(raw);
-    if (escalateMatch) {
-      const reason = (escalateMatch[1] ?? escalateMatch[2] ?? '')
-        .trim()
-        .replace(/^[`"'“”‘’]+|[`"'“”‘’]+$/g, '')
-        .trim();
-      const firstParagraph = reason.split(/\n\s*\n/)[0]?.trim() ?? '';
-      if (firstParagraph) {
-        parsed.escalateReason = firstParagraph.slice(0, 500);
-      }
-    }
-
-    const headingMatch = BOSS_MEMORY_HEADING_PATTERN.exec(raw);
-    let summary = '';
-    if (headingMatch) {
-      const start = headingMatch.index + headingMatch[0].length;
-      const rest = raw.slice(start);
-      const nextHeading = BOSS_NEXT_HEADING_PATTERN.exec(rest);
-      const section =
-        nextHeading && nextHeading.index >= 0
-          ? rest.slice(0, nextHeading.index)
-          : rest;
-      summary = section.trim();
-    }
-    if (!summary) {
-      summary = raw.trim().slice(0, 800);
-    }
-    if (summary) {
-      parsed.memorySummary = summary.slice(0, 2000);
-    }
-  } catch {
-    // 强容错：任何异常都不向上抛出
-  }
-  return parsed;
-}
-
-/** 从已有 boss-memory.md 中回捞「需求与进展摘要」段落，避免不带新摘要的闭环回流覆盖历史结论 */
-function extractBossMemorySummary(markdown: string): string {
-  const raw = typeof markdown === 'string' ? markdown : '';
-  const match = BOSS_MEMORY_HEADING_PATTERN.exec(raw);
-  if (match) {
-    const start = match.index + match[0].length;
-    const rest = raw.slice(start);
-    const nextHeading = BOSS_NEXT_HEADING_PATTERN.exec(rest);
-    const section =
-      nextHeading && nextHeading.index >= 0
-        ? rest.slice(0, nextHeading.index)
-        : rest;
-    return section.trim();
-  }
-  // 历史兼容：无「需求与进展摘要」分段时回捞旧标题（内部老大）/新标题（内部主 Agent）下正文
-  const titleMatch = BOSS_MEMORY_TITLE_PATTERN.exec(raw);
-  if (!titleMatch) return '';
-  const start = titleMatch.index + titleMatch[0].length;
-  const rest = raw.slice(start);
-  const nextHeading = BOSS_NEXT_HEADING_PATTERN.exec(rest);
-  const section =
-    nextHeading && nextHeading.index >= 0 ? rest.slice(0, nextHeading.index) : rest;
-  return section.trim();
-}
-
-/**
- * 跨进程幽灵 running 阈值（毫秒）：非本进程 activeHandles 管理的 running 节点
- * 超过此时间无任何更新（或已有 finishedAt）时，视为陈旧僵尸，不计入活跃运行中计数。
- */
-export const STALE_RUNNING_AGENT_MS = 5 * 60 * 1000;
-
-export interface EffectiveRunningOptions {
-  /** 当前进程真实持有存活句柄的 agentId 集合（本进程管理的运行中节点永远算活跃） */
-  activeAgentIds?: ReadonlySet<string>;
-  nowMs?: number;
-}
-
-/** 判断子 Agent 是否真正处于活跃运行中（排除跨进程僵尸 running 状态） */
-export function isAgentEffectivelyRunning(
-  agent: AgentRunRecord,
-  options: EffectiveRunningOptions = {},
-): boolean {
-  if (!agent || agent.status !== 'running') return false;
-  if (options.activeAgentIds?.has(agent.id)) return true;
-  if (
-    agent.finishedAt ||
-    (typeof (agent as unknown as Record<string, unknown>).completedAt ===
-      'string' &&
-      String((agent as unknown as Record<string, unknown>).completedAt).trim())
-  ) {
-    return false;
-  }
-  const updatedMs = Date.parse(agent.updatedAt || agent.createdAt || '');
-  if (!Number.isFinite(updatedMs)) return false;
-  const nowMs = options.nowMs ?? Date.now();
-  return nowMs - updatedMs <= STALE_RUNNING_AGENT_MS;
-}
-
-/** 检测当前宿主 Harness（Antigravity 优先，其次 Codex；无法识别返回 undefined） */
-function detectCurrentHostKindImpl(
-  env: Record<string, string | undefined>,
-): HostKind | undefined {
-  const hasEnv = (key: string): boolean => {
-    const value = env[key];
-    return typeof value === 'string' && value.trim().length > 0;
-  };
-  if (hasEnv('ANTIGRAVITY_LS_ADDRESS') || hasEnv('ANTIGRAVITY_CSRF_TOKEN')) {
-    return 'antigravity';
-  }
-  if (hasEnv('CODEX_THREAD_ID') || hasEnv('CODEX_HOME')) {
-    return 'codex';
-  }
-  return undefined;
-}
-
-/** 检测当前宿主 Harness（读取 process.env 或显式传入环境字典） */
-export function detectCurrentHostKind(
-  env: Record<string, string | undefined> = process.env,
-): HostKind | undefined {
-  return detectCurrentHostKindImpl(env);
-}
-
-/**
- * 统一流水线主/子账单计算辅助函数（纯函数，0-Token）：
- * - pinhaofanTokens：所有 costTier !== 'strong' 的便宜/标准子 Agent Token 之和；
- * - strongSubAgentTokens：所有 costTier === 'strong' 的子 Agent Token 之和；
- * - primaryHostTokens：主会话外部宿主自身 Token；
- * - hostTokens = primaryHostTokens + strongSubAgentTokens；
- * - totalTokens = hostTokens + pinhaofanTokens；
- * - hostRatio / savedRatio 按总量实时折算（无消耗时为 0）；
- * - runningAgents：按活跃运行态口径统计（可传入 activeAgentIds 排除跨进程僵尸）.
- */
-export function computePipelineBilling(
-  pipeline: PipelineRecord,
-  agents: AgentRunRecord[],
-  options: EffectiveRunningOptions = {},
-): PipelineBillingSummary {
-  const primaryHostTokens =
-    (pipeline.primaryHostMetrics?.inputTokens ?? 0) +
-    (pipeline.primaryHostMetrics?.outputTokens ?? 0);
-  let pinhaofanTokens = 0;
-  let strongSubAgentTokens = 0;
-  let runningAgents = 0;
-  for (const agent of agents) {
-    const tokens =
-      (agent.metrics?.inputTokens ?? 0) + (agent.metrics?.outputTokens ?? 0);
-    if (agent.costTier === 'strong') {
-      strongSubAgentTokens += tokens;
-    } else {
-      pinhaofanTokens += tokens;
-    }
-    if (isAgentEffectivelyRunning(agent, options)) runningAgents += 1;
-  }
-  const hostTokens = primaryHostTokens + strongSubAgentTokens;
-  const totalTokens = hostTokens + pinhaofanTokens;
-  const hostRatio = totalTokens > 0 ? hostTokens / totalTokens : 0;
-  const savedRatio = totalTokens > 0 ? pinhaofanTokens / totalTokens : 0;
-  let hostTokenSource: HostTokenSource;
-  if (pipeline.primaryHostTokenSource) {
-    hostTokenSource = pipeline.primaryHostTokenSource;
-  } else if (primaryHostTokens > 0) {
-    hostTokenSource = 'mcp_baseline';
-  } else {
-    hostTokenSource = 'unlinked';
-  }
-  const hostCacheHitRate = pipeline.primaryHostMetrics?.cacheHitRate;
-  return {
-    hostTokens,
-    primaryHostTokens,
-    ...(pipeline.primaryHostSessionTotalTokens !== undefined
-      ? { sessionTotalHostTokens: pipeline.primaryHostSessionTotalTokens }
-      : {}),
-    pinhaofanTokens,
-    totalTokens,
-    hostRatio,
-    savedRatio,
-    hostTokenSource,
-    ...(typeof hostCacheHitRate === 'number' ? { hostCacheHitRate } : {}),
-    ...(pipeline.hostKind ? { hostKind: pipeline.hostKind } : {}),
-    agentCount: agents.length,
-    runningAgents,
-  };
 }
 
 /**
@@ -1014,7 +397,7 @@ export class OrchestratorService {
 
   /** 当前宿主 Harness 识别（ANTIGRAVITY_* 优先，其次 CODEX_*；无法识别返回 undefined） */
   detectCurrentHostKind(): HostKind | undefined {
-    return detectCurrentHostKindImpl(process.env);
+    return detectCurrentHostKind(process.env);
   }
 
   /** 按 pipelineId 聚合全部落盘子 Agent（一次 listAgents，供自动聚焦与运行态统计共用） */
@@ -1026,85 +409,6 @@ export class OrchestratorService {
       else map.set(agent.pipelineId, [agent]);
     }
     return map;
-  }
-
-  /**
-   * 规范化子 Agent 运行态（只读副本，不回写磁盘）：
-   * 跨进程遗留在磁盘上、非本进程 activeHandles 管理且超过 5 分钟无更新的 running 节点降级为 paused，
-   * 避免多小时前已退出/崩溃的僵尸 running 被 UI 和统计误算为活跃运行中。
-   */
-  private normalizeAgentsRunningStatus(
-    agents: AgentRunRecord[],
-    options: EffectiveRunningOptions = {},
-  ): AgentRunRecord[] {
-    return agents.map((agent) => {
-      if (
-        agent.status === 'running' &&
-        !isAgentEffectivelyRunning(agent, options)
-      ) {
-        return { ...agent, status: 'paused' as const };
-      }
-      return agent;
-    });
-  }
-
-  /** 流水线当前是否正在运行：Antigravity 官方 runState=RUNNING 或仍含活跃 running 子 Agent */
-  private isPipelineRunningNow(
-    pipeline: PipelineRecord,
-    agents: AgentRunRecord[],
-    options: EffectiveRunningOptions = {},
-  ): boolean {
-    if (
-      (pipeline.hostKind ?? '').trim().toLowerCase().includes('antigravity') &&
-      isAntigravityConversationRunning(pipeline.hostConversationId)
-    ) {
-      return true;
-    }
-    return agents.some((agent) => isAgentEffectivelyRunning(agent, options));
-  }
-
-  /**
-   * 自动聚焦最优流水线（未显式指定 pipelineId 时）：
-   * ① 同当前 Harness 中正在运行的最近流水线（Antigravity RUN_STATE_RUNNING 或含 running 子 Agent）；
-   * ② 其次同当前 Harness 下 updatedAt 最新的流水线；
-   * ③ 若同 Harness 没有任何流水线，兜底全局最近更新的流水线。
-   * 仅在候选列表为空（系统里真的一条流水线都没有）时返回 undefined。
-   */
-  private selectBestPipelineForCurrentHost(
-    candidates: PipelineRecord[],
-    opts: {
-      agentsByPipeline?: Map<string, AgentRunRecord[]>;
-      activeAgentIds?: ReadonlySet<string>;
-      nowMs?: number;
-    } = {},
-  ): PipelineRecord | undefined {
-    if (candidates.length === 0) return undefined;
-    const nowMs = opts.nowMs ?? Date.now();
-    const activeAgentIds =
-      opts.activeAgentIds ?? new Set<string>(this.activeHandles.keys());
-    const agentsByPipeline = opts.agentsByPipeline ?? this.groupAgentsByPipeline();
-    const runningOpts: EffectiveRunningOptions = { activeAgentIds, nowMs };
-    const sorted = [...candidates].sort((a, b) =>
-      (b.updatedAt || '').localeCompare(a.updatedAt || ''),
-    );
-    const currentHost = this.detectCurrentHostKind();
-    if (currentHost) {
-      const sameHost = sorted.filter((pipeline) =>
-        (pipeline.hostKind ?? '').trim().toLowerCase().includes(currentHost),
-      );
-      if (sameHost.length > 0) {
-        const running = sameHost.find((pipeline) =>
-          this.isPipelineRunningNow(
-            pipeline,
-            agentsByPipeline.get(pipeline.id) ?? [],
-            runningOpts,
-          ),
-        );
-        return running ?? sameHost[0];
-      }
-    }
-    // 同 Harness 没有任何流水线（或当前无法识别 Harness）：兜底全局最近更新的流水线
-    return sorted[0];
   }
 
   getConfig(): WorkbenchConfig {
@@ -1345,7 +649,7 @@ export class OrchestratorService {
     options: { forceProbe?: boolean } = {},
   ): Promise<GlobalOverviewPayload> {
     // v1.5.1：后台轻量刷新 Antigravity 官方对话标题（60 秒 TTL 节流，0 阻塞）
-    void refreshAntigravityConversationTitles();
+    refreshAntigravityConversationTitlesInBackground();
     const current = this.getConfig();
     const retention = normalizeRetention(current.retention);
     const runtime = normalizeRuntime(current.runtime);
@@ -1402,13 +706,7 @@ export class OrchestratorService {
     const overviewAgentsByPipeline = this.groupAgentsByPipeline();
     // v1.5.1：优先用 Antigravity 官方 ConversationService 缓存的真实标题覆盖每条流水线，
     // 确保同主会话下所有历史流水线在总控树状视图中呈现与左侧对话列表一致的真实主会话名称。
-    for (const pipeline of pipelines) {
-      if (!pipeline.hostKind?.toLowerCase().includes('antigravity')) continue;
-      const officialTitle = lookupAntigravityConversationTitle(
-        pipeline.hostConversationId,
-      );
-      if (officialTitle) pipeline.hostConversationTitle = officialTitle;
-    }
+    applyAntigravityOfficialTitles(pipelines);
     const workflowPresets = normalizeWorkflowPresets(latestConfig.workflowPresets);
     const activeWorkflowPresetId = resolveActiveWorkflowPresetId(
       workflowPresets,
@@ -2386,7 +1684,7 @@ export class OrchestratorService {
       opts.includeEval !== false && this.telemetryCache.evalEnabled;
     const activeAgentIds = new Set(this.activeHandles.keys());
     const nowMs = Date.now();
-    const effectiveAgents = this.normalizeAgentsRunningStatus(
+    const effectiveAgents = normalizeAgentsRunningStatus(
       this.store.listAgents(),
       { activeAgentIds, nowMs },
     );
@@ -3079,6 +2377,8 @@ export class OrchestratorService {
     origin?: AgentRunRecord['origin'];
     /** v1.0.0 以 --resume 接力旧节点的外部会话（旧节点保持终态不被覆盖） */
     resumeSessionId?: string;
+    /** v2.2.2：显式要求放弃旧会话，新开干净子 Agent（忽略 resumeSessionId） */
+    freshSession?: boolean;
     /** v1.1.0：可选父/前驱节点引用（重试/续跑时指向上一轮尝试） */
     parentAgentId?: string;
     /** v1.1.0：是否标记为内部主 Agent（通常仅内部主 Agent 自身） */
@@ -3360,6 +2660,9 @@ export class OrchestratorService {
       attempt,
       Math.trunc(input.maxAttempts ?? 1 + retryPolicy.maxAutoRetries),
     );
+    // v2.2.2：freshSession: true 时强制放弃旧会话 ID，新开干净子 Agent
+    const resumeSessionId =
+      input.freshSession === true ? undefined : input.resumeSessionId;
     const resolvedOrigin: AgentRunRecord['origin'] =
       input.origin ??
       (pipeline.origin === 'internal_boss' ||
@@ -3383,7 +2686,7 @@ export class OrchestratorService {
       cwd: pipeline.cwd,
       workspaceMode: input.workspaceMode ?? 'shared',
       status: adapter.executionMode === 'host-delegated' ? 'waiting_host' : 'running',
-      ...(input.resumeSessionId ? { sessionId: input.resumeSessionId } : {}),
+      ...(resumeSessionId ? { sessionId: resumeSessionId } : {}),
       userPrompt: input.prompt,
       compiledPrompt: compiled.compiledPrompt,
       injectedSkills: compiled.resolvedSkills,
@@ -3480,7 +2783,7 @@ export class OrchestratorService {
       });
     }
 
-    this.launchAdapterTurn(agent, role, compiled.compiledPrompt, input.resumeSessionId);
+    this.launchAdapterTurn(agent, role, compiled.compiledPrompt, resumeSessionId);
     return { pipeline, agent, escalated: resolved.escalated };
   }
 
@@ -3644,36 +2947,26 @@ export class OrchestratorService {
     const currentAttempt = source.attempt ?? 1;
     const maxAttempts = source.maxAttempts ?? 1 + retryPolicy.maxAutoRetries;
     const rootAgentId = source.rootAgentId ?? source.id;
-    const baseOrigin: AgentRunRecord['origin'] = this.resolveChainOrigin(
+    const baseOrigin: AgentRunRecord['origin'] = resolveChainOrigin(
       pipeline,
       source,
+      this.store.listAgents(pipeline.id),
     );
 
     if (mode === 'report_host') {
       const diagnosis =
-        source.failureDiagnosis ??
-        diagnoseAgentFailure({
-          exitCode: source.exitCode,
-          errorText: source.error ?? '',
-          summaryText: source.summary,
-          steps: source.metrics.steps,
-          hasSessionId: Boolean(source.sessionId),
-        });
+        source.failureDiagnosis ?? diagnoseAgentRecord(source);
       source.failureDiagnosis = diagnosis;
       const reason = `${diagnosis.title}（${diagnosis.category}）：${diagnosis.detail}`;
       const reported = this.reportAgentToHost(source, pipeline, diagnosis, reason);
-      const reportText = [
-        `## 需要主 AI 决策处理：子 Agent ${source.id} 失败`,
-        `- 流水线：${pipeline.id} | 阶段：${source.phase} | 角色：${source.roleLabel} (${source.model})`,
-        `- 尝试轮次：第 ${currentAttempt}/${maxAttempts} 轮 | 来源：${source.origin ?? 'unknown'}`,
-        formatFailureDiagnosis(diagnosis),
-        `- 已汇报对象：${reported.reportedTo === 'internal_boss' ? '内部主 Agent' : '外部主 AI'}`,
-        source.summary
-          ? `- 阶段进展摘要（非报错）：${source.summary.slice(0, 300)}`
-          : '',
-      ]
-        .filter(Boolean)
-        .join('\n');
+      const reportText = buildHostFailureReportText({
+        pipeline,
+        agent: source,
+        diagnosis,
+        currentAttempt,
+        maxAttempts,
+        reportedTo: reported.reportedTo,
+      });
       return {
         pipelineId: pipeline.id,
         mode,
@@ -3696,28 +2989,43 @@ export class OrchestratorService {
     }
 
     const prompt =
-      mode === 'resume'
-        ? '上一轮达到工具步数上限但已保存上下文，请基于当前工作区和已有进度继续完成剩余任务并汇总结果，不要重复已完成步骤。'
-        : source.userPrompt;
+      mode === 'resume' ? STEP_LIMIT_RESUME_PROMPT : source.userPrompt;
+    const sourceDiagnosis =
+      source.failureDiagnosis ?? diagnoseAgentRecord(source);
+    // v2.2.2：手动续跑若针对的节点本身已是 --resume 续跑却仍失败，自动改为新开干净实例重试
+    const freshResumeFallback =
+      mode === 'resume' && shouldUseFreshSession(source, sourceDiagnosis);
+    const effectiveMode: 'resume' | 'retry' = freshResumeFallback ? 'retry' : mode;
+    if (freshResumeFallback) {
+      this.emitEvent(pipeline.id, source.id, {
+        kind: 'status_changed',
+        title: '新开干净实例重试（已放弃旧会话）',
+        text: `节点 ${source.id} 已通过 --resume 续跑仍失败（${sourceDiagnosis.title}），本次改为不传旧 sessionId，新开干净子 Agent 重试。`,
+      });
+    }
     const spawned = await this.spawnAgent({
       pipelineId: pipeline.id,
       phase: source.phase,
-      prompt,
+      prompt: effectiveMode === 'resume' ? prompt : source.userPrompt,
       roleId: source.roleId,
       skills: source.injectedSkills,
       mcpHints: source.injectedMcpHints,
       reasoningEffort: source.reasoningEffort,
       parentNodeIds: [source.id],
       parentAgentId: source.id,
-      edgeKind: mode === 'resume' ? 'resume' : 'retry',
-      edgeLabel: mode === 'resume' ? '手动续跑' : '手动重试',
+      edgeKind: effectiveMode === 'resume' ? 'resume' : 'retry',
+      edgeLabel: freshResumeFallback
+        ? '新开干净实例重试'
+        : effectiveMode === 'resume'
+          ? '手动续跑'
+          : '手动重试',
       attempt: currentAttempt + 1,
       maxAttempts: Math.max(maxAttempts, currentAttempt + 1),
       rootAgentId,
       origin: baseOrigin,
-      ...(mode === 'resume' && source.sessionId
+      ...(effectiveMode === 'resume' && source.sessionId
         ? { resumeSessionId: source.sessionId }
-        : {}),
+        : { freshSession: true }),
     });
     return {
       pipelineId: pipeline.id,
@@ -3918,7 +3226,7 @@ export class OrchestratorService {
     },
   ): Promise<WorkbenchSnapshot> {
     // v1.5.1：后台轻量刷新 Antigravity 官方对话标题（60 秒 TTL 节流，0 阻塞）
-    void refreshAntigravityConversationTitles();
+    refreshAntigravityConversationTitlesInBackground();
     const cfg = this.getConfig();
     const runtime = normalizeRuntime(cfg.runtime);
     const workflowPresets = normalizeWorkflowPresets(cfg.workflowPresets);
@@ -3928,18 +3236,14 @@ export class OrchestratorService {
     );
     const viewMode: 'session' | 'global' = options?.viewMode ?? 'session';
     const strictSessionScope = options?.strictSessionScope === true;
-    const followHost =
-      typeof options?.followHost === 'string'
-        ? options.followHost.trim().toLowerCase()
-        : '';
+    const followHost = normalizeFollowHostOption(options?.followHost);
     const allPipelines = this.store.listPipelines();
-    let scopedConversationId = conversationId;
-    if (!scopedConversationId && pipelineId && !followHost) {
-      const target = allPipelines.find((p) => p.id === pipelineId);
-      if (target?.hostConversationId) {
-        scopedConversationId = target.hostConversationId;
-      }
-    }
+    const scopedConversationId = resolveScopedConversationId({
+      allPipelines,
+      pipelineId,
+      conversationId,
+      followHost,
+    });
     const adapterSummary = this.adapters.list().map((a) => ({
       id: a.id,
       displayName: a.displayName,
@@ -3975,65 +3279,40 @@ export class OrchestratorService {
       };
     }
 
-    let pipelines = scopedConversationId
-      ? allPipelines.filter((p) => p.hostConversationId === scopedConversationId)
-      : allPipelines;
-    if (followHost) {
-      pipelines = pipelines.filter((p) =>
-        (p.hostKind ?? '').trim().toLowerCase().includes(followHost),
-      );
-    }
+    const pipelines = filterPipelinesForScope(
+      allPipelines,
+      scopedConversationId,
+      followHost,
+    );
     const snapshotNowMs = Date.now();
     const snapshotActiveAgentIds = new Set(this.activeHandles.keys());
     const snapshotAgentsByPipeline = this.groupAgentsByPipeline();
-    const selectionOpts = {
-      agentsByPipeline: snapshotAgentsByPipeline,
-      activeAgentIds: snapshotActiveAgentIds,
-      nowMs: snapshotNowMs,
-    };
     // 显式 pipelineId 优先；严格隔离下显式 ID 不属于当前会话时绝不回退（保留 P0-2 安全语义）。
     // followHost 模式：忽略固定 pipelineId，优先该 host 下含运行中子 Agent 的流水线，其次 updatedAt 最新。
     // 未显式指定目标时按当前 Harness 自动聚焦最优流水线（运行中优先 → 同 Harness 最新 → 全局最新），
     // 仅当候选列表本身为空（系统真的一条流水线都没有）时才返回空。
-    const explicitPipeline =
-      !followHost && pipelineId
-        ? pipelines.find((p) => p.id === pipelineId)
-        : undefined;
-    let active: PipelineRecord | undefined = explicitPipeline;
-    if (!active && followHost) {
-      const sortedFollow = [...pipelines].sort((a, b) =>
-        (b.updatedAt || '').localeCompare(a.updatedAt || ''),
-      );
-      const runningFollow = sortedFollow.find((pipeline) =>
-        this.isPipelineRunningNow(
-          pipeline,
-          snapshotAgentsByPipeline.get(pipeline.id) ?? [],
-          selectionOpts,
-        ),
-      );
-      active = runningFollow ?? sortedFollow[0];
-    }
-    if (!active && !followHost) {
-      active =
-        pipelineId && strictSessionScope
-          ? undefined
-          : this.selectBestPipelineForCurrentHost(pipelines, selectionOpts);
-    }
+    const active = resolveSnapshotFocus({
+      pipelines,
+      pipelineId,
+      followHost,
+      strictSessionScope,
+      agentsByPipeline: snapshotAgentsByPipeline,
+      activeAgentIds: snapshotActiveAgentIds,
+      nowMs: snapshotNowMs,
+      currentHost: this.detectCurrentHostKind(),
+    });
 
     // 实时同步主 AI 宿主会话真实消耗（只读 stat，无文件变化时不落盘），让占比条告别永远 0%
     if (active) this.syncPrimaryHostUsage(active);
 
     // v1.1.0：对缺失或 UUID 形状的宿主会话标题动态补全（真实标题解析带 30s 缓存，拿到新标题才写回磁盘）
     const resolvedHostTitle = active
-      ? resolveHostConversationTitle({
-          hostKind: active.hostKind,
-          conversationId: active.hostConversationId,
-          cwd: active.cwd,
-          existingTitle: active.hostConversationTitle,
+      ? resolvePipelineHostTitle({
+          pipeline: active,
+          ...(this.brainRoot ? { brainRoot: this.brainRoot } : {}),
           ...(this.codexSessionsRoot
             ? { codexSessionsRoot: this.codexSessionsRoot }
             : {}),
-          ...(this.brainRoot ? { antigravityBrainRoot: this.brainRoot } : {}),
         })
       : undefined;
     if (
@@ -4051,16 +3330,10 @@ export class OrchestratorService {
 
     // v1.5.1：Antigravity 官方真实标题覆盖同主会话下所有流水线，
     // 确保总控树状视图与工作台顶栏统一呈现与左侧对话列表一致的真实主会话名称。
-    for (const pipeline of pipelines) {
-      if (!pipeline.hostKind?.toLowerCase().includes('antigravity')) continue;
-      const officialTitle = lookupAntigravityConversationTitle(
-        pipeline.hostConversationId,
-      );
-      if (officialTitle) pipeline.hostConversationTitle = officialTitle;
-    }
+    applyAntigravityOfficialTitles(pipelines);
 
     const agents = active
-      ? this.normalizeAgentsRunningStatus(
+      ? normalizeAgentsRunningStatus(
           snapshotAgentsByPipeline.get(active.id) ??
             this.store.listAgents(active.id),
           {
@@ -4181,92 +3454,13 @@ export class OrchestratorService {
     const profile =
       cfg.profiles.find((p) => p.id === pipeline.profileId) ?? cfg.profiles[0];
     const ratio = computeRatioBreakdown(pipeline, agents, profile);
-    const baseDigest = synthesizePipelineDigest({ pipeline, agents, ratio });
-    // v2.2.0：门禁分层统计与防伪门禁提示（有门禁时展示分层计数；有代码改动却缺回归/功能验收时附提示）
-    const gateTierDigest = this.buildGateTierDigest(pipeline, agents);
-    const digestWithGateTier = gateTierDigest
-      ? `${baseDigest}\n${gateTierDigest}`
-      : baseDigest;
-    // v1.6.0：全员互知人名——摘要中带出内部主（项目经理-Max）与各子 Agent 拟人化名称
-    const rosterSection = formatTeamRosterDigestSection(pipeline, agents);
-    const report = pipeline.pendingHostReport;
-    let reportSection = '';
-    if (report) {
-      const target =
-        report.diagnosis && report.diagnosis.recoverable
-          ? '重试耗尽 / 等待决策'
-          : '不可自愈 / 等待决策';
-      const lines = [
-        '\n\n## 已汇报主 AI 处理的失败根因（请主 AI 决策）',
-        `- 节点：${report.nodeId}${report.agentId && report.agentId !== report.nodeId ? `（agent=${report.agentId}）` : ''}`,
-        `- 原因：${report.reason}`,
-      ];
-      if (report.diagnosis) {
-        lines.push(`- 根因分类：${report.diagnosis.category} · ${report.diagnosis.title}`);
-        if (report.diagnosis.detail) {
-          lines.push(`- 真实错误：${report.diagnosis.detail.slice(0, 300)}`);
-        }
-        lines.push(
-          `- 建议动作：${report.diagnosis.suggestedAction} | 可自愈：${report.diagnosis.recoverable ? '是' : '否'} | ${target}`,
-        );
-      }
-      lines.push(
-        '- 处置指引：已汇报主 AI 处理（未擅自切换强模型）；可选择 `resume` 续跑、`retry` 重试或人工介入。',
-      );
-      reportSection = lines.join('\n');
-    }
-    // 主 AI 已通过 pipeline_wait / pipeline_digest 看到结构化根因指引，限制总长度
-    const hostReportBudget = reportSection
-      ? Math.max(0, 1600 - reportSection.length)
-      : 1200;
     const bossMemory = this.store.readBossMemory(pipeline.id)?.trim();
-    const composeBoss = (base: string): string => {
-      if (!bossMemory) return `${base}${reportSection}`;
-      const sectionHeader = '\n\n## 内部主 Agent 需求与进展记忆\n\n';
-      const budget = Math.max(0, hostReportBudget - sectionHeader.length);
-      const clipped = bossMemory.slice(0, budget);
-      return `${base}${reportSection}${sectionHeader}${clipped}`;
-    };
-    if (!bossMemory && !reportSection) return `${digestWithGateTier}${rosterSection}`;
-    return `${composeBoss(digestWithGateTier)}${rosterSection}`;
-  }
-
-  /** v2.2.0：生成紧凑的门禁分层统计与防伪门禁提示（纯字符串拼接，0 Token） */
-  private buildGateTierDigest(
-    pipeline: PipelineRecord,
-    agents: AgentRunRecord[],
-  ): string {
-    const gates = pipeline.gates ?? [];
-    const lines: string[] = [];
-    const passedByKind: Record<GateKind, number> = {
-      build: 0,
-      regression: 0,
-      functional: 0,
-      check: 0,
-    };
-    for (const gate of gates) {
-      if (!gate.passed) continue;
-      passedByKind[resolveGateKind(gate)] += 1;
-    }
-    if (gates.length > 0) {
-      const parts = [
-        `构建 ${passedByKind.build}`,
-        `历史回归 ${passedByKind.regression}`,
-        `功能验收 ${passedByKind.functional}`,
-      ];
-      if (passedByKind.check > 0) parts.push(`基础检查 ${passedByKind.check}`);
-      lines.push(`- 门禁分层：${parts.join(' · ')}`);
-    }
-    if (hasSubstantiveCodeChange(agents)) {
-      const verified =
-        passedByKind.regression > 0 || passedByKind.functional > 0;
-      if (!verified) {
-        lines.push(
-          '- ⚠️ 已有代码改动但尚未通过历史回归或功能验收（禁止仅凭 build 宣称完成）',
-        );
-      }
-    }
-    return lines.join('\n');
+    return buildPipelineDigest({
+      pipeline,
+      agents,
+      ratio,
+      ...(bossMemory !== undefined ? { bossMemory } : {}),
+    });
   }
 
   getAgentDigest(agentId: string): string {
@@ -4596,94 +3790,21 @@ export class OrchestratorService {
   ): string {
     const agents = this.store.listAgents(pipeline.id);
     const events = this.store.listEvents(pipeline.id, 0, 2000);
-    const eventsByAgent = new Map<string, AgentEvent[]>();
-    for (const ev of events) {
-      const list = eventsByAgent.get(ev.agentId);
-      if (list) list.push(ev);
-      else eventsByAgent.set(ev.agentId, [ev]);
-    }
-
-    const lines: string[] = [];
-    lines.push(`# AgentSidecar 流水线交接总结：${pipeline.title}`);
-    lines.push('');
-    lines.push(`- 流水线 ID：${pipeline.id}`);
-    lines.push(`- 状态：${pipeline.status}`);
-    lines.push(`- 工作目录：${pipeline.cwd}`);
-    lines.push(`- 档位：${pipeline.profileId}`);
-    lines.push(`- 收口时间：${new Date().toISOString()}`);
-    lines.push(`- 退出原因：${closeReason?.trim() || '未指定（正常收口）'}`);
-    lines.push('');
-
-    lines.push('## 流水线简报');
-    lines.push('');
-    lines.push(this.getPipelineDigest(pipeline.id));
-    lines.push('');
-
-    lines.push('## 子 Agent 摘要');
-    lines.push('');
-    if (agents.length === 0) {
-      lines.push('- （无子 Agent）');
-      lines.push('');
-    } else {
-      for (const agent of agents) {
-        lines.push(synthesizeAgentDigest(agent, eventsByAgent.get(agent.id) ?? []));
-        lines.push('');
-      }
-    }
-
-    const touchedFiles = Array.from(
-      new Set(events.map((e) => e.filePath).filter((f): f is string => Boolean(f))),
-    );
-    lines.push('## 涉及文件');
-    lines.push('');
-    if (touchedFiles.length === 0) {
-      lines.push('- （无文件变更记录）');
-    } else {
-      for (const file of touchedFiles) lines.push(`- ${file}`);
-    }
-    lines.push('');
-
-    lines.push('## 门禁结果');
-    lines.push('');
-    if (pipeline.gates.length === 0) {
-      lines.push('- （未执行门禁）');
-    } else {
-      for (const gate of pipeline.gates) {
-        lines.push(
-          `- ${gate.passed ? 'PASS' : 'FAIL'} ${gate.name} (exit=${gate.exitCode}, ${Math.round(gate.durationMs / 1000)}s)`,
-        );
-        if (!gate.passed && gate.outputTail.trim()) {
-          lines.push('  ```');
-          for (const row of gate.outputTail.trim().slice(-600).split(/\r?\n/)) {
-            lines.push(`  ${row}`);
-          }
-          lines.push('  ```');
-        }
-      }
-    }
-    lines.push('');
-
-    lines.push('## 0-Token 测评');
-    lines.push('');
+    const digest = this.getPipelineDigest(pipeline.id);
     let evalReport: PipelineEvalReport | undefined;
     try {
       evalReport = this.getTraceAndEval(pipeline.id).evalReport;
     } catch {
       evalReport = undefined;
     }
-    if (!evalReport) {
-      lines.push('- （测评未开启或暂无测评报告）');
-    } else {
-      lines.push(`- 总分：${evalReport.overallScore}/100（${evalReport.grade} 档）`);
-      if (evalReport.alerts.length > 0) {
-        lines.push(`- 告警：${evalReport.alerts.join('；')}`);
-      }
-      if (evalReport.suggestions.length > 0) {
-        lines.push(`- 优化建议：${evalReport.suggestions.join('；')}`);
-      }
-    }
-
-    return lines.join('\n') + '\n';
+    return buildPipelineSummaryMarkdown({
+      pipeline,
+      agents,
+      events,
+      digest,
+      ...(evalReport ? { evalReport } : {}),
+      ...(closeReason !== undefined ? { closeReason } : {}),
+    });
   }
 
   /** 自治闭环/收口落盘 summary.md 并回写 pipeline.summaryPath */
@@ -5792,7 +4913,7 @@ export class OrchestratorService {
       loopResult,
     } = params;
 
-    const gateLabel = this.describeGatesForLog(gates);
+    const gateLabel = describeGatesForLog(gates);
     let currentAgentId = params.initialAgentId;
     let repairRound = 0;
     let reviewRound = 0;
@@ -5806,7 +4927,10 @@ export class OrchestratorService {
 
       // v1.0.0：若当前节点失败后自动派生了独立的续跑/重试后继节点，沿新节点继续等待闭环
       if (status === 'failed') {
-        const autoChild = this.findLatestAutoRetryChild(pipelineId, currentAgentId);
+        const autoChild = findLatestAutoRetryChild(
+          this.store.listAgents(pipelineId),
+          currentAgentId,
+        );
         if (autoChild) {
           currentAgentId = autoChild.id;
           continue;
@@ -5906,7 +5030,7 @@ export class OrchestratorService {
           reviewRound += 1;
           updateResult({ reviewRoundsUsed: reviewRound });
           const latestImpl = this.store.getAgent(currentAgentId);
-          const reviewPrompt = this.buildReviewPrompt({
+          const reviewPrompt = buildReviewPrompt({
             reviewRound,
             maxReviewRounds,
             originalPrompt: prompt,
@@ -6010,7 +5134,7 @@ export class OrchestratorService {
 
           // 审核打回：把 P0/P1 阻塞项回喂给 phase:'repair' 执行者修复，随后重跑全部门禁并进入下一轮审核
           repairRound += 1;
-          const reviewRepairPrompt = this.buildReviewRepairPrompt({
+          const reviewRepairPrompt = buildReviewRepairPrompt({
             repairRound,
             maxRepairRounds,
             reviewRound,
@@ -6057,11 +5181,11 @@ export class OrchestratorService {
       }
 
       repairRound += 1;
-      const repairPrompt = this.buildRepairPrompt({
+      const repairPrompt = buildRepairPrompt({
         repairRound,
         maxRepairRounds,
         gateName: gateLabel,
-        gateCommand: this.describeGateCommands(gates),
+        gateCommand: describeGateCommands(gates),
         failureTail,
         originalPrompt: prompt,
       });
@@ -6192,23 +5316,6 @@ export class OrchestratorService {
     this.persistPipelineSummary(pipelineId, reason);
   }
 
-  private buildRepairPrompt(params: {
-    repairRound: number;
-    maxRepairRounds: number;
-    gateName: string;
-    gateCommand: string;
-    failureTail: string;
-    originalPrompt: string;
-  }): string {
-    const tail = params.failureTail.trim().slice(-1500) || '(无输出)';
-    return [
-      `[自动修复第 ${params.repairRound}/${params.maxRepairRounds} 轮] 上一轮执行未通过门禁 [${params.gateName}]，请定位根因并做最小化修复。`,
-      `门禁命令：${params.gateCommand}`,
-      `门禁失败尾日志：\n${tail}`,
-      `原始任务要求：\n${params.originalPrompt}`,
-    ].join('\n\n');
-  }
-
   /** 依次执行自治闭环门禁并汇总结果（未配置门禁视为通过） */
   private async runAutonomousGates(
     pipelineId: string,
@@ -6242,99 +5349,28 @@ export class OrchestratorService {
       });
       results.push(result);
     }
-    const passedGateNodeIds = results
-      .filter((result) => result.passed)
-      .map((result) => `gate:${result.id}`);
-    const failed = results.filter((result) => !result.passed);
-    const failedGateNodeIds = failed.map((result) => `gate:${result.id}`);
-    if (failed.length > 0) {
-      const failureTail = failed
-        .map(
-          (result) =>
-            `门禁 [${result.name}] 失败 (exit=${result.exitCode})\n${result.outputTail}`,
-        )
-        .join('\n\n');
-      return {
-        passed: false,
-        failureTail,
-        passedSummary: `门禁 [${failed[0].name}] 失败`,
-        passedGateNodeIds: [],
-        failedGateNodeIds,
-      };
-    }
-    const passedSummary =
-      results.length === 1
-        ? `门禁 [${results[0].name}] 通过 (exit=${results[0].exitCode})`
-        : `全部门禁通过：${results
-            .map((result) => `${result.name}(exit=${result.exitCode})`)
-            .join('、')}`;
-    return {
-      passed: true,
-      failureTail: '',
-      passedSummary,
-      passedGateNodeIds,
-      failedGateNodeIds: [],
-    };
+    return summarizeAutonomousGateResults(results);
   }
 
-  private describeGatesForLog(
-    gates: Array<{ name: string; command: string }>,
-  ): string {
-    return gates.length === 0
-      ? '未配置门禁'
-      : gates.map((gate) => gate.name).join(' + ');
-  }
-
-  private describeGateCommands(
-    gates: Array<{ name: string; command: string }>,
-  ): string {
-    return gates.length === 0
-      ? '（无）'
-      : gates.map((gate) => gate.command).join(' && ');
-  }
-
-  /** 构造自动只读审核子 Agent 的提示词（强制输出 VERDICT: PASS / REJECT 与 P0/P1 清单） */
-  private buildReviewPrompt(params: {
-    reviewRound: number;
-    maxReviewRounds: number;
-    originalPrompt: string;
-    gateSummary: string;
-    implementationSummary: string;
-  }): string {
-    const implSummary = params.implementationSummary.trim().slice(-800);
-    return [
-      `[自动只读审核 第 ${params.reviewRound}/${params.maxReviewRounds} 轮] 请作为独立只读审核者审查本轮改动，严禁修改任何文件。`,
-      '请基于当前工作区 git diff 与相关文件，对照下面的原始任务要求、实现摘要与门禁结果，重点检查：正确性、安全性与会话隔离、向后兼容、测试覆盖。',
-      `原始任务要求：\n${params.originalPrompt}`,
-      `实现子 Agent 摘要：\n${implSummary || '(无摘要)'}`,
-      `0-Token 门禁结果：${params.gateSummary}`,
-      '请在回复末尾明确输出一行 `VERDICT: PASS` 或 `VERDICT: REJECT`；若为 REJECT，另起分级清单列出 P0/P1 阻塞缺陷（无阻塞项请写明“无 P0/P1 阻塞项”）。',
-    ].join('\n\n');
-  }
-
-  /** 构造审核打回后的修复提示词：把审核者的 P0/P1 阻塞项回喂给 repair 执行者 */
-  private buildReviewRepairPrompt(params: {
-    repairRound: number;
-    maxRepairRounds: number;
-    reviewRound: number;
-    maxReviewRounds: number;
-    blockingFindings: string;
-    originalPrompt: string;
-  }): string {
-    const findings =
-      params.blockingFindings.trim().slice(-1500) || '(审核未给出具体阻塞项)';
-    return [
-      `[审核打回修复 第 ${params.repairRound}/${params.maxRepairRounds} 轮] 第 ${params.reviewRound}/${params.maxReviewRounds} 轮独立只读审核未通过，请按以下 P0/P1 阻塞项定位根因并做最小化修复。`,
-      `审核阻塞项：\n${findings}`,
-      `原始任务要求：\n${params.originalPrompt}`,
-    ].join('\n\n');
-  }
-
-  /** 诊断分类映射到既有遥测错误分类（保持旧口径 auth/cli_option 向后兼容） */
-  private diagnosisToErrorCategory(category: ErrorCategory): ErrorCategory {
-    if (category === 'auth_missing') return 'auth';
-    if (category === 'cli_args') return 'cli_option';
-    return category;
+  /**
+   * v2.2.2：判断重试/续跑时是否应放弃旧 sessionId、新开干净子 Agent：
+   * - 本轮失败节点本身就是通过 --resume 续跑却依然失败 → 不再死磕旧会话；
+   * - 根因属于不适合复用旧会话的类别（参数错误/命令未找到/被终止/会话锁）→ 新开干净实例。
+   */
+  private shouldAbandonSessionForRetry(
+    agent: AgentRunRecord,
+    diagnosis: FailureDiagnosis,
+  ): boolean {
+    if (agent.edgeKind === 'resume') return true;
+    const unsafe = new Set<string>([
+      'cli_args',
+      'invalid_args',
+      'command_not_found',
+      'killed',
+      'lock_conflict',
+      'session_lock',
+    ]);
+    return unsafe.has(String(diagnosis.category));
   }
 
   /** 查找某节点失败后自动派生的最新续跑/重试子节点 */
@@ -6482,8 +5518,10 @@ export class OrchestratorService {
       pipeline.status === 'active';
 
     if (canAutoRetry) {
+      const preferFreshSession = this.shouldAbandonSessionForRetry(agent, diagnosis);
       if (
         diagnosis.category === 'step_limit' &&
+        !preferFreshSession &&
         retryPolicy.autoResumeOnStepLimit &&
         agent.sessionId
       ) {
@@ -6519,9 +5557,61 @@ export class OrchestratorService {
           });
         }
       } else if (
+        diagnosis.category === 'step_limit' &&
+        preferFreshSession &&
+        retryPolicy.autoResumeOnStepLimit
+      ) {
+        // v2.2.2：续跑后再次失败（或旧会话已不适合复用）→ 放弃旧 sessionId，新开干净子 Agent
+        const latestPipeline = this.store.getPipeline(agent.pipelineId);
+        if (latestPipeline?.status !== 'active') return;
+        const latestAgent = this.store.getAgent(agent.id);
+        if (latestAgent?.status !== 'failed') return;
+        try {
+          this.emitEvent(agent.pipelineId, agent.id, {
+            kind: 'status_changed',
+            title: '新开干净实例重试（已放弃旧会话）',
+            text: `上一轮通过 --resume 续跑后仍失败（${diagnosis.title}），已清空旧 sessionId，新开全新子 Agent 继续任务（第 ${nextAttempt}/${maxAttempts} 轮）。`,
+            data: {
+              previousSessionId: agent.sessionId ?? null,
+              freshSession: true,
+            },
+          });
+          await this.spawnAgent({
+            pipelineId: agent.pipelineId,
+            phase: agent.phase,
+            roleId: agent.roleId,
+            prompt: agent.userPrompt,
+            skills: agent.injectedSkills.length > 0 ? agent.injectedSkills : undefined,
+            mcpHints: agent.injectedMcpHints.length > 0 ? agent.injectedMcpHints : undefined,
+            reasoningEffort: agent.reasoningEffort,
+            parentNodeIds: [agent.id],
+            parentAgentId: agent.id,
+            edgeKind: 'retry',
+            edgeLabel: `${diagnosis.title} · 新开干净实例重试 (${nextAttempt}/${maxAttempts})`,
+            attempt: nextAttempt,
+            maxAttempts,
+            rootAgentId,
+            origin: 'auto_retry',
+            freshSession: true,
+          });
+          return;
+        } catch (err: unknown) {
+          const message = err instanceof Error ? err.message : String(err);
+          this.emitEvent(pipeline.id, agent.id, {
+            kind: 'error',
+            title: '新开干净实例重试派发失败，转为汇报主 AI',
+            text: message,
+          });
+        }
+      } else if (
         diagnosis.category === 'lock_conflict' ||
         diagnosis.category === 'timeout' ||
-        diagnosis.category === 'rate_limit'
+        diagnosis.category === 'rate_limit' ||
+        diagnosis.category === 'network' ||
+        diagnosis.category === 'killed' ||
+        diagnosis.category === 'cli_args' ||
+        diagnosis.category === 'invalid_args' ||
+        diagnosis.category === 'command_not_found'
       ) {
         if (this.autoRetryBackoffMs > 0) {
           const stillActive = await new Promise<boolean>((resolve) => {
@@ -6539,6 +5629,23 @@ export class OrchestratorService {
         // 派发前再次确认运行态与节点状态未被人工变更
         const latestAgent = this.store.getAgent(agent.id);
         if (latestAgent?.status !== 'failed') return;
+        // 仅瞬时网络/限流中断且旧会话可复用时走 --resume，其余新开干净实例
+        const transientResume =
+          !preferFreshSession &&
+          (diagnosis.category === 'rate_limit' || diagnosis.category === 'network') &&
+          Boolean(agent.sessionId);
+        const resumedFailedAgain = agent.edgeKind === 'resume';
+        if (resumedFailedAgain) {
+          this.emitEvent(agent.pipelineId, agent.id, {
+            kind: 'status_changed',
+            title: '新开干净实例重试（已放弃旧会话）',
+            text: `上一轮通过 --resume 续跑后仍失败（${diagnosis.title}），已清空旧 sessionId，新开全新子 Agent 继续任务（第 ${nextAttempt}/${maxAttempts} 轮）。`,
+            data: {
+              previousSessionId: agent.sessionId ?? null,
+              freshSession: true,
+            },
+          });
+        }
         try {
           await this.spawnAgent({
             pipelineId: agent.pipelineId,
@@ -6549,12 +5656,17 @@ export class OrchestratorService {
             reasoningEffort: agent.reasoningEffort,
             parentNodeIds: [agent.id],
             parentAgentId: agent.id,
-            edgeKind: 'retry',
-            edgeLabel: `${diagnosis.title} · 自动重试 (${nextAttempt}/${maxAttempts})`,
+            edgeKind: transientResume ? 'resume' : 'retry',
+            edgeLabel: resumedFailedAgain
+              ? `${diagnosis.title} · 新开干净实例重试 (${nextAttempt}/${maxAttempts})`
+              : `${diagnosis.title} · 自动重试 (${nextAttempt}/${maxAttempts})`,
             attempt: nextAttempt,
             maxAttempts,
             rootAgentId,
             origin: 'auto_retry',
+            ...(transientResume
+              ? { resumeSessionId: agent.sessionId }
+              : { freshSession: true }),
           });
           return;
         } catch (err: unknown) {
@@ -6801,6 +5913,7 @@ export class OrchestratorService {
               res.failureDiagnosis ??
               diagnoseAgentFailure({
                 exitCode: res.exitCode,
+                exitSignal: res.exitSignal,
                 errorText: latest.error ?? res.error ?? '',
                 summaryText: latest.summary,
                 steps: latest.metrics.steps,
@@ -6808,7 +5921,7 @@ export class OrchestratorService {
               });
             latest.failureDiagnosis = diagnosis;
             latest.error = `${diagnosis.title}：${diagnosis.detail}`;
-            latest.errorCategory = this.diagnosisToErrorCategory(
+            latest.errorCategory = diagnosisToErrorCategory(
               diagnosis.category,
             );
           } else {

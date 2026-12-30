@@ -216,7 +216,7 @@ export const DEFAULT_PROFILES: RatioProfile[] = [
   {
     id: 'ratio-20',
     name: '20% 省流稳健',
-    description: 'Reasonix DeepSeek 批量干活，关键审核交给 Codex CLI 高深度把关',
+    description: '低成本子 Agent 批量干活，关键审核交给 Codex CLI 高深度把关',
     targetStrongRatio: 0.2,
     phaseRoles: {
       plan: 'reviewer-deepseek',
@@ -272,7 +272,7 @@ export const DEFAULT_PROFILES: RatioProfile[] = [
   {
     id: 'mix-cheap-exec-strong-review',
     name: '混搭：便宜执行 + 贵审核',
-    description: '执行与反复修错用 Reasonix DeepSeek，最终审核强制由高深度强模型把关',
+    description: '执行与反复修错用低成本子 Agent，最终审核强制由高深度强模型把关',
     targetStrongRatio: 0.25,
     phaseRoles: {
       plan: 'reviewer-deepseek',

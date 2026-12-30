@@ -142,7 +142,7 @@ function restoreEnvValue(key: string, value: string | undefined): void {
 
 /* ------------------ 测试 1：版本与品牌真源一致性 ------------------ */
 
-test('1. 版本与品牌一致性：src/shared/version.ts、package.json、plugin/plugin.json 均为 2.2.1 / agent-sidecar / AgentSidecar', async () => {
+test('1. 版本与品牌一致性：src/shared/version.ts、package.json、plugin/plugin.json 均为 2.3.0 / agent-sidecar / AgentSidecar', async () => {
   const pkg = JSON.parse(
     fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'),
   ) as { name: string; version: string; bin?: Record<string, string> };
@@ -150,17 +150,17 @@ test('1. 版本与品牌一致性：src/shared/version.ts、package.json、plugi
     fs.readFileSync(path.join(ROOT_DIR, 'plugin', 'plugin.json'), 'utf8'),
   ) as { name: string; displayName: string; version: string };
 
-  assert.equal(APP_VERSION, '2.2.1');
+  assert.equal(APP_VERSION, '2.3.0');
   assert.equal(APP_ID, 'agent-sidecar');
   assert.equal(APP_NAME, 'AgentSidecar');
 
   assert.equal(pkg.name, 'agent-sidecar');
-  assert.equal(pkg.version, '2.2.1');
+  assert.equal(pkg.version, '2.3.0');
   assert.equal(pkg.bin?.['agent-sidecar'], './bin/agent-sidecar.mjs');
 
   assert.equal(plugin.name, 'agent-sidecar');
   assert.equal(plugin.displayName, 'AgentSidecar');
-  assert.equal(plugin.version, '2.2.1');
+  assert.equal(plugin.version, '2.3.0');
 
   // 旧品牌兼容别名保留给老数据目录 / 旧鉴权头 / 旧环境变量
   assert.equal(LEGACY_APP_ID, 'agent-pinhaofan');
@@ -174,7 +174,7 @@ test('1. 版本与品牌一致性：src/shared/version.ts、package.json、plugi
   };
   assert.equal(installModule.APP_NAME, 'agent-sidecar');
   assert.equal(installModule.APP_DISPLAY_NAME, 'AgentSidecar');
-  assert.equal(installModule.readAppVersion?.(), '2.2.1');
+  assert.equal(installModule.readAppVersion?.(), '2.3.0');
 });
 
 /* ------------------ 测试 2：环境变量双前缀兼容与优先级 ------------------ */
@@ -349,7 +349,7 @@ test('3. 老数据目录平滑兼容：新目录不存在时自动沿用旧 agen
 
 /* ------------------ 测试 4：HTTP /api/health 与双 Token 头 ------------------ */
 
-test('4. HTTP /api/health 返回 app=agent-sidecar、version=2.2.1 且不泄露路径与 Token；x-sidecar-token 与 x-pinhaofan-token 均受支持', async () => {
+test('4. HTTP /api/health 返回 app=agent-sidecar、version=2.3.0 且不泄露路径与 Token；x-sidecar-token 与 x-pinhaofan-token 均受支持', async () => {
   const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'sidecar-v200-http-'));
   const orch = new OrchestratorService({
     store: new JsonlRunStore(tmpData),
@@ -373,7 +373,7 @@ test('4. HTTP /api/health 返回 app=agent-sidecar、version=2.2.1 且不泄露�
     };
     assert.equal(payload.ok, true);
     assert.equal(payload.app, 'agent-sidecar');
-    assert.equal(payload.version, '2.2.1');
+    assert.equal(payload.version, '2.3.0');
     assert.equal(typeof payload.dataDirHash, 'string');
     assert.equal(payload.dataDirHash, hashDataDir(tmpData));
     assert.equal('dataDir' in payload, false, '/api/health 严禁返回明文 dataDir 字段');

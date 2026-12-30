@@ -139,26 +139,51 @@ function phaseLabel(phase?: string): string {
   return PHASE_LABELS[phase] ?? phase;
 }
 
-const ERROR_CATEGORY_LABELS: Record<ErrorCategory, string> = {
-  auth: '鉴权失败',
-  auth_missing: '缺凭据',
+/**
+ * v2.2.2：故障根因中文徽标（宽松键值表：兼容后端后续新增根因键不导致 TypeScript 穷举报错，
+ * 未登记键由 errorCategoryLabel 的关键词兜底归类，绝不直接露出英文枚举键）。
+ */
+const ERROR_CATEGORY_LABELS: Record<string, string> = {
+  auth: '鉴权/限流',
+  auth_missing: '鉴权/限流',
+  auth_required: '鉴权/限流',
+  rate_limit: '鉴权/限流',
   lock_conflict: '锁冲突',
-  cli_option: 'CLI 参数',
-  cli_args: '参数不兼容',
+  cli_option: '命令行参数错',
+  cli_args: '命令行参数错',
+  arg_error: '命令行参数错',
+  invalid_option: '命令行参数错',
   approval: '审批拦截',
-  timeout: '超时',
-  rate_limit: '限流',
+  timeout: '执行超时',
   gate_failed: '门禁失败',
   network: '网络异常',
   aborted: '已中止',
   step_limit: '步数上限',
   review_rejected: '审核打回',
+  process_killed: '进程被终止',
+  signal_killed: '进程被终止',
+  killed: '进程被终止',
+  command_not_found: '命令未找到',
+  cli_not_found: '命令未找到',
   unknown: '未知故障',
 };
 
-export function errorCategoryLabel(category?: ErrorCategory): string {
-  if (!category) return '未知故障';
-  return ERROR_CATEGORY_LABELS[category] ?? category;
+export function errorCategoryLabel(category?: ErrorCategory | string): string {
+  const raw = typeof category === 'string' ? category.trim() : '';
+  if (!raw) return '未知故障';
+  const key = raw.toLowerCase();
+  const direct = ERROR_CATEGORY_LABELS[key];
+  if (direct) return direct;
+  // 兼容后端后续新增根因键名：按关键词归类为统一中文徽标
+  if (/kill|signal|sigterm|sigkill|oom|terminated/.test(key)) return '进程被终止';
+  if (/not.?found|enoent|missing.?cmd|missing.?command/.test(key)) {
+    return '命令未找到';
+  }
+  if (/cli|arg|option/.test(key)) return '命令行参数错';
+  if (/auth|rate.?limit|unauthor|credential/.test(key)) return '鉴权/限流';
+  if (/timeout|timed.?out/.test(key)) return '执行超时';
+  if (/step|round/.test(key)) return '步数上限';
+  return raw;
 }
 
 function formatTokens(n: number): string {
@@ -350,6 +375,21 @@ export function SwarmFlowView({
     }
     return map;
   }, [activeDag]);
+
+  /**
+   * v2.2.2：当前流水线是否存在至少 1 个正在运行中（running）的节点：
+   * - true（流水线正在干活）→ 运行中节点全彩主焦点高亮 + 非活跃节点灰化降噪（悬停 / 选中自动恢复）；
+   * - false（全部节点已收尾）→ 不加灰化类，恢复正常全彩，方便整体复盘。
+   */
+  const hasRunningNodes = useMemo(() => {
+    const nodes = activeDag?.nodes ?? [];
+    if (nodes.some((node) => nodeCanonicalStatus(node) === 'running')) {
+      return true;
+    }
+    return agents.some(
+      (agent) => normalizeNodeStatus(agent.status) === 'running',
+    );
+  }, [activeDag, agents]);
 
   /** v1.1.0：已展开的重试链 rootId（默认折叠，仅展示最新代表节点）；v1.4.0 起同时承载已展开的同名门禁组 groupKey */
   const [expandedChains, setExpandedChains] = useState<Set<string>>(
@@ -1156,6 +1196,22 @@ export function SwarmFlowView({
         : undefined;
     const active = isNodeActive(node);
     const kindClass = `dag-node-kind-${node.kind.replace(/_/g, '-')}`;
+    const canonicalStatus = nodeCanonicalStatus(node);
+    /**
+     * v2.2.2：流水线正在干活（hasRunningNodes）时：
+     * - running 节点：全彩主焦点高亮 + 呼吸动效（.dag-node-active-focus）；
+     * - failed 节点：保留轻微醒目红边提示，但弱于 running 主焦点（.dag-node-failed-muted）；
+     * - 其余非活跃节点（completed / pending / paused / 门禁 / 外部宿主等）：灰化降噪（.dag-node-inactive-dim），
+     *   悬停或选中（.is-selected）时平滑恢复全彩；
+     * - 全部节点已收尾（hasRunningNodes === false）时一律不加类，恢复正常全彩复盘。
+     */
+    const activityClass = !hasRunningNodes
+      ? ''
+      : canonicalStatus === 'running'
+        ? 'dag-node-active-focus'
+        : canonicalStatus === 'failed'
+          ? 'dag-node-failed-muted'
+          : 'dag-node-inactive-dim';
     // v1.2.0：待激活内部主 Agent 使用轻量虚线样式，与启用真实 项目经理-Max 后的暖金实线枢纽明显区分
     const nodeExt = node as DagNodeWithV110;
     const isVirtualBoss = node.kind === 'internal_boss' && nodeExt.isVirtual === true;
@@ -1187,9 +1243,9 @@ export function SwarmFlowView({
     return (
       <div
         key={node.id}
-        className={`dag-node ${kindClass} dag-node-status-${nodeCanonicalStatus(node)} ${
-          active ? 'dag-node-active' : ''
-        } ${node.kind === 'agent' ? 'clickable' : ''} ${
+        className={`dag-node ${kindClass} dag-node-status-${canonicalStatus} ${
+          active ? 'dag-node-active is-selected' : ''
+        } ${activityClass} ${node.kind === 'agent' ? 'clickable' : ''} ${
           isVirtualBoss ? 'dag-node-virtual' : ''
         }`}
         style={{

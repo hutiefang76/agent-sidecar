@@ -1,6 +1,6 @@
 {
   "name": "agent-sidecar",
-  "version": "2.2.1",
+  "version": "2.3.0",
   "description": "AgentSidecar（边车台）：原生 AI App 的多模型 CLI 子 Agent 委派与可观测工作台（1%-80% 省流路由 + MCP workbench）。",
   "type": "module",
   "license": "MIT",

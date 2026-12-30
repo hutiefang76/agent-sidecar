@@ -7591,6 +7591,42 @@ select:focus-visible,
   overflow: auto;
 }
 
+/* v2.2.2：诊断卡直出原始故障线索（rawClue / rawError / exitSignal）单行等宽代码块 */
+.fail-diag-rawclue {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px dashed color-mix(in srgb, var(--accent-danger) 36%, var(--border-subtle));
+  background: var(--bg-primary);
+}
+
+.fail-diag-rawclue-label {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent-danger) 14%, transparent);
+  color: var(--accent-danger);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+.fail-diag-rawclue-code {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-code);
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .fail-diag-summary {
   padding: 4px 8px;
   border-radius: 7px;
@@ -8974,64 +9010,7 @@ body.is-resizing .unified-detail {
   border: 1px solid color-mix(in srgb, var(--accent-danger) 36%, var(--border-subtle));
 }
 
-/* 失败原因置顶红色诊断卡（概览区内） */
-.overview-failure-card {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-  padding: 7px 9px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--accent-danger) 46%, var(--border-subtle));
-  background: color-mix(in srgb, var(--accent-danger) 7%, var(--bg-secondary));
-}
-
-.overview-failure-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 6px;
-  min-width: 0;
-}
-
-.overview-failure-title {
-  flex: 1 1 120px;
-  min-width: 0;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--accent-danger);
-  overflow-wrap: anywhere;
-}
-
-.overview-failure-detail {
-  margin: 0;
-  padding: 5px 7px;
-  max-height: 110px;
-  overflow: auto;
-  border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--accent-danger) 26%, var(--border-subtle));
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-family: var(--font-code);
-  font-size: 10.5px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.overview-failure-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.overview-failure-actions button {
-  padding: 2px 8px;
-  font-size: 10.5px;
-  border-radius: 7px;
-  white-space: nowrap;
-}
+/* v2.2.2：原「概览区内重复失败诊断卡」已彻底删除，整页仅保留上方唯一一份 .fail-diag-card */
 
 /* 详情头部审核原因短摘要 */
 .detail-review-reason {
@@ -10227,4 +10206,108 @@ body.is-resizing .unified-detail {
   font-size: 10.5px;
   font-weight: 600;
   line-height: 1.5;
+}
+
+/* ==========================================================================
+   v2.2.2：活跃中（running）主焦点高亮 + 非活跃节点灰化降噪
+   - 仅当流水线存在 running 节点（hasRunningNodes）时才挂类；
+   - 全部节点收尾后不挂类，自动恢复正常全彩，方便整体复盘；
+   - DAG 卡片（.dag-node-*）与左侧节点列表（.rail-item-*）同步生效。
+   ========================================================================== */
+@keyframes v222-active-focus-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-info) 22%, transparent),
+      0 0 8px color-mix(in srgb, var(--accent-info) 14%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-info) 34%, transparent),
+      0 0 16px color-mix(in srgb, var(--accent-info) 30%, transparent);
+  }
+}
+
+/* DAG 卡片：正在干活的 running 节点 —— 100% 全彩 + 醒目活跃边框 + 柔和呼吸动效 */
+.dag-node.dag-node-active-focus {
+  opacity: 1;
+  filter: none;
+  border-color: var(--accent-info) !important;
+  background: color-mix(in srgb, var(--accent-info) 11%, var(--bg-primary));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-info) 30%, transparent),
+    0 0 14px color-mix(in srgb, var(--accent-info) 22%, transparent);
+  animation: v222-active-focus-breathe 1.9s ease-in-out infinite;
+  z-index: 5;
+}
+
+/* DAG 卡片：非活跃节点灰化降噪（悬停 / 选中平滑恢复 opacity: 1; filter: none） */
+.dag-node.dag-node-inactive-dim {
+  opacity: 0.6;
+  filter: grayscale(48%);
+  background: color-mix(in srgb, var(--text-secondary) 5%, var(--bg-secondary));
+  transition: opacity 0.18s ease, filter 0.18s ease, background 0.15s ease,
+    border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.dag-node.dag-node-inactive-dim:hover,
+.dag-node.dag-node-inactive-dim.is-selected,
+.dag-node.dag-node-inactive-dim.dag-node-active {
+  opacity: 1;
+  filter: none;
+}
+
+.dag-node.dag-node-inactive-dim.dag-node-active,
+.dag-node.dag-node-inactive-dim.is-selected {
+  background: color-mix(in srgb, var(--accent-info) 8%, var(--bg-primary));
+}
+
+/* DAG 卡片：失败节点保留轻微醒目红边提示，但明显弱于 running 主焦点 */
+.dag-node.dag-node-failed-muted {
+  opacity: 0.84;
+  border-color: color-mix(in srgb, var(--accent-danger) 46%, var(--border-subtle));
+  transition: opacity 0.18s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dag-node.dag-node-failed-muted:hover,
+.dag-node.dag-node-failed-muted.is-selected,
+.dag-node.dag-node-failed-muted.dag-node-active {
+  opacity: 1;
+  border-color: var(--accent-danger);
+}
+
+/* 左侧节点列表：正在干活的 running 节点 —— 全彩 + 醒目活跃边框 + 柔和呼吸动效 */
+.agent-rail-item.rail-item-active-focus {
+  opacity: 1;
+  filter: none;
+  border-color: var(--accent-info);
+  background: color-mix(in srgb, var(--accent-info) 11%, var(--bg-primary));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-info) 24%, transparent);
+  animation: v222-active-focus-breathe 1.9s ease-in-out infinite;
+}
+
+/* 左侧节点列表：非活跃节点灰化降噪（悬停 / 选中平滑恢复 opacity: 1; filter: none） */
+.agent-rail-item.rail-item-inactive-dim {
+  opacity: 0.6;
+  filter: grayscale(48%);
+  background: color-mix(in srgb, var(--text-secondary) 5%, var(--bg-primary));
+  transition: opacity 0.18s ease, filter 0.18s ease, background 0.15s ease,
+    border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.agent-rail-item.rail-item-inactive-dim:hover,
+.agent-rail-item.rail-item-inactive-dim.is-selected,
+.agent-rail-item.rail-item-inactive-dim.active {
+  opacity: 1;
+  filter: none;
+}
+
+/* 左侧节点列表：失败节点保留轻微红边提示，明显弱于 running 主焦点 */
+.agent-rail-item.rail-item-failed-muted {
+  opacity: 0.84;
+  border-color: color-mix(in srgb, var(--accent-danger) 38%, var(--border-subtle));
+}
+
+.agent-rail-item.rail-item-failed-muted:hover,
+.agent-rail-item.rail-item-failed-muted.is-selected,
+.agent-rail-item.rail-item-failed-muted.active {
+  opacity: 1;
+  border-color: var(--accent-danger);
 }

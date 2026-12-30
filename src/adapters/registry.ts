@@ -40,6 +40,8 @@ export interface WorkerRunResult {
   error?: string;
   /** v1.0.0：结构化失败诊断（区分真实根因与模型正常阶段汇报正文） */
   failureDiagnosis?: FailureDiagnosis;
+  /** v2.2.2：进程退出信号（Node child.on('close') 的 signal，如 SIGKILL / SIGTERM / SIGINT） */
+  exitSignal?: string;
   metrics?: Partial<UsageMetrics>;
   /** 仅 host-delegated 适配器返回 true，表示等待宿主主 AI 回调完成 */
   waitingHost?: boolean;
