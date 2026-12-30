@@ -158,18 +158,18 @@ function makePipeline(
   return { ...base, ...overrides } as PipelineRecord;
 }
 
-/* ------------------ 测试 1：版本号统一 2.2.0 ------------------ */
+/* ------------------ 测试 1：版本号统一 2.2.1 ------------------ */
 
-test('1. APP_VERSION === 2.2.0 且与 package.json、plugin/plugin.json 一致', () => {
+test('1. APP_VERSION === 2.2.1 且与 package.json、plugin/plugin.json 一致', () => {
   const pkg = JSON.parse(
     fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
   ) as { version: string };
   const plugin = JSON.parse(
     fs.readFileSync(new URL('../plugin/plugin.json', import.meta.url), 'utf8'),
   ) as { version: string };
-  assert.equal(APP_VERSION, '2.2.0');
-  assert.equal(pkg.version, '2.2.0');
-  assert.equal(plugin.version, '2.2.0');
+  assert.equal(APP_VERSION, '2.2.1');
+  assert.equal(pkg.version, '2.2.1');
+  assert.equal(plugin.version, '2.2.1');
 });
 
 /* ------------------ 测试 2：Reasonix 步数上限 + 长总结不混入错误 ------------------ */
@@ -448,22 +448,17 @@ test('4. 首轮 step_limit 失败后自动派生独立 --resume 第 2 轮节点�
     assert.ok(
       dag.edges.some(
         (e) =>
-          e.from === 'boss:internal' &&
+          e.from === 'host:external' &&
           e.to === node1!.id &&
           e.kind === 'dispatch' &&
           e.canonicalKind === 'assign' &&
           e.label === '分工',
       ),
-      '首节点应由内部主 Agent（未启用真实 Boss 时为虚拟调度中枢）以分工边连出',
+      '外部主直派两层模式：首节点应由 host:external 直接以分工边连出',
     );
     assert.ok(
-      dag.edges.some(
-        (e) =>
-          e.from === 'host:external' &&
-          e.to === 'boss:internal' &&
-          e.canonicalKind === 'delegate',
-      ),
-      '固定主干边 host:external → boss:internal（委派）必须存在',
+      !dag.nodes.some((n) => n.id === 'boss:internal'),
+      '未激活内部主 Agent 时两层图不应生成 boss:internal 占位节点',
     );
     assert.ok(
       !dag.nodes.some((n) => {
@@ -591,21 +586,23 @@ test('5. 重试耗尽之后不擅自切换强模型，写入 pipeline.pendingHos
     assert.equal(failedNode?.reportedTo, 'external_host', '上报标记落在真实失败节点上');
     assert.equal(failedNode?.failureDiagnosis?.category, 'lock_conflict');
 
-    const toBossEdge = dag.edges.find(
-      (e) => e.from === node2!.id && e.to === 'boss:internal',
-    );
-    assert.ok(toBossEdge, '失败节点应连一条 report 回连边到内部主 Agent');
-    assert.equal(toBossEdge?.canonicalKind, 'report');
-    assert.equal(toBossEdge?.label, '汇报');
-
     const toHostEdge = dag.edges.find(
       (e) =>
-        e.from === 'boss:internal' &&
+        e.from === node2!.id &&
         e.to === 'host:external' &&
         e.canonicalKind === 'report',
     );
-    assert.ok(toHostEdge, '上报外部主 AI 时应存在内部主 → 外部主的 report 回连边');
+    assert.ok(
+      toHostEdge,
+      '两层直派模式：失败节点应直接以 report 回连边汇报外部主 host:external',
+    );
     assert.equal(toHostEdge?.label, '汇报');
+    assert.ok(
+      !dag.edges.some(
+        (e) => e.from === 'boss:internal' || e.to === 'boss:internal',
+      ),
+      '两层直派模式不生成 boss:internal，也不应有指向 / 来自它的边',
+    );
     assert.equal(dag.pendingReportNodeId, node2!.id);
 
     // 快照挂载 dag
@@ -701,7 +698,7 @@ test('6. buildPipelineDag：固定 4 类节点（external_host / internal_boss /
       updatedAt: at(190000),
       finishedAt: at(190000),
     }),
-    // 与 ag-a4 同阶段、启动间隔 1s（旧版按 5s 窗口猜并行；v1.2.0 零猜测：两者均独立从 internal_boss 分工连出）
+    // 与 ag-a4 同阶段、启动间隔 1s（旧版按 5s 窗口猜并行；两层直派零猜测：两者均独立从 host:external 分工连出）
     makeAgent({
       id: 'ag-a5',
       pipelineId: pipelineA.id,
@@ -724,20 +721,15 @@ test('6. buildPipelineDag：固定 4 类节点（external_host / internal_boss /
   assert.equal(hostNodesA.length, 1, 'external_host 固定 1 个');
   assert.equal(hostNodesA[0].id, 'host:external');
   assert.equal(hostNodesA[0].isVirtual, true, '外部主节点为虚拟入口');
+  // v2.2.1：未激活内部主 Agent 的外部主直派图（两层）绝不生成 boss:internal 占位节点与委派主干边
   const bossNodesA = dagA.nodes.filter((n) => n.kind === 'internal_boss');
-  assert.equal(bossNodesA.length, 1, 'internal_boss 固定 1 个');
-  assert.equal(bossNodesA[0].id, 'boss:internal');
-  assert.equal(bossNodesA[0].isVirtual, true, '未启用真实 Boss 时为虚拟调度中枢');
-  assert.equal(bossNodesA[0].tokens, 0, '虚拟调度中枢 0 Token');
-  assert.equal(bossNodesA[0].displayName, '项目经理-Max');
-  assert.equal(bossNodesA[0].allowHumanChat, true);
-  assert.equal(bossNodesA[0].canonicalStatus, 'completed', '虚拟内部主按全部子节点聚合状态');
-  const trunkEdgeA = dagA.edges.find(
-    (e) => e.from === 'host:external' && e.to === 'boss:internal',
+  assert.equal(bossNodesA.length, 0, '未激活内部主 Agent 时不生成 internal_boss 占位节点');
+  assert.ok(
+    !dagA.edges.some(
+      (e) => e.from === 'boss:internal' || e.to === 'boss:internal',
+    ),
+    '两层直派图不得出现指向 / 来自 boss:internal 的边',
   );
-  assert.ok(trunkEdgeA, '固定主干边 external_host → internal_boss 必须存在');
-  assert.equal(trunkEdgeA?.canonicalKind, 'delegate');
-  assert.equal(trunkEdgeA?.label, '委派');
   const gateNodeA = dagA.nodes.find(
     (n) => n.kind === 'gate' && n.id === 'gate:gate-legacy-1',
   );
@@ -749,7 +741,7 @@ test('6. buildPipelineDag：固定 4 类节点（external_host / internal_boss /
     '不再生成 completed 收口假节点',
   );
 
-  // 2) 零猜测：无 parentAgentIds / parentNodeIds 的节点统一从 internal_boss 分工连出
+  // 2) 零猜测：无 parentAgentIds / parentNodeIds 的节点统一直接从 host:external 分工连出
   const incoming = (to: string) => dagA.edges.filter((e) => e.to === to);
   for (const agent of agentsA) {
     const inbound = incoming(agent.id);
@@ -758,7 +750,11 @@ test('6. buildPipelineDag：固定 4 类节点（external_host / internal_boss /
       1,
       `${agent.id} 应只有一条真实分工入边（不按时间猜测前驱）`,
     );
-    assert.equal(inbound[0].from, 'boss:internal', `${agent.id} 应挂在 internal_boss 下`);
+    assert.equal(
+      inbound[0].from,
+      'host:external',
+      `${agent.id} 在两层直派模式下应直接挂在 host:external 下`,
+    );
     assert.equal(inbound[0].canonicalKind, 'assign');
     assert.equal(inbound[0].label, '分工');
   }
@@ -771,10 +767,10 @@ test('6. buildPipelineDag：固定 4 类节点（external_host / internal_boss /
     '同一时间窗内同阶段节点之间绝不按时间窗口猜测并行连线',
   );
 
-  // 无 targetAgentIds 的旧门禁：挂 internal_boss（保留 assign 语义，边标签统一为「验证」），绝不按时间戳猜挂到任意 Agent
+  // 无 targetAgentIds 的旧门禁：两层直派模式由 host:external 直接连出（保留 assign 语义，边标签统一为「验证」），绝不按时间戳猜挂到任意 Agent
   const gateEdges = incoming('gate:gate-legacy-1');
   assert.equal(gateEdges.length, 1);
-  assert.equal(gateEdges[0].from, 'boss:internal');
+  assert.equal(gateEdges[0].from, 'host:external');
   assert.equal(gateEdges[0].canonicalKind, 'assign');
   assert.equal(gateEdges[0].label, '验证');
 

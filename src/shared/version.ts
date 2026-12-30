@@ -5,8 +5,9 @@
  * v2.1.0：Codex 智能自动拉起看板（SSE 在线防重）+ 5 套标准化 Workflow 谱系与启动公示。
  * v2.1.1：Codex 优先使用桌面端右侧内置浏览器/页面标签打开看板，仅显式 openInBrowser: true 才拉起外部系统浏览器。
  * v2.2.0：门禁分层模型（build / regression / functional / check）+ 防伪门禁 0-Token 测评告警 + Agent→门禁边标注「验证」+ 监督提醒中立化。
+ * v2.2.1：直派模式隐藏未激活内部主占位层（外部主直派时不再生成 boss:internal 占位节点）+ 审校 P2 收口（防伪门禁告警区分 0 门禁与仅 build、档位描述中立化、架构文档同步）。
  */
-export const APP_VERSION = '2.2.0';
+export const APP_VERSION = '2.2.1';
 export const APP_NAME = 'AgentSidecar';
 export const APP_ID = 'agent-sidecar';
 

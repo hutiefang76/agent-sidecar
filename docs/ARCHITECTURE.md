@@ -31,7 +31,7 @@ flowchart LR
     ROUTE["routing.ts<br/>resolveRoleForPhase / computeRatioBreakdown"]
     PROMPT["PromptPipeline<br/>5 个 PromptMiddleware"]
     TRACE["PipelineTracer<br/>traces.jsonl"]
-    EVAL["PipelineEvaluator + 跨会话监控<br/>5 条 EvalRule"]
+    EVAL["PipelineEvaluator + 跨会话监控<br/>6 条 EvalRule（含防伪门禁）"]
     SUP["supervisor.ts<br/>主 AI 消耗估算 + 双向监督"]
     STORE["JsonlRunStore<br/>config.json + runs/{pipelineId}/..."]
     SESS["SessionHub<br/>4 个 SessionSource"]
@@ -177,7 +177,7 @@ flowchart LR
 - `PipelineEvaluator`：`register(rule)`、`listRules()`、`evaluate(ctx)`；单条规则执行异常会被捕获并记为 `score: 0, maxScore: 20, severity: 'warn'`，不拖垮整份报告。
 - 计分：`overallScore = round(总得分 / 总满分 × 100)`；`grade` 阈值 `>= 85 A`、`>= 70 B`、`>= 55 C`、其余 `D`；告警为所有 `severity !== 'ok'` 的检查项，优化建议去重汇总。
 
-**5 条内置 0-Token 测评规则（每条满分 20，总满分 100）**：
+**6 条内置 0-Token 测评规则（每条满分 20，总满分 120，`overallScore` 归一化为 0-100 百分制）**：
 
 | 规则 ID | 标签 | 判定与扣分 |
 | --- | --- | --- |
@@ -186,6 +186,7 @@ flowchart LR
 | `agent-reliability` | 子 Agent 可靠性 | 无子 Agent 满分；失败或中止计为不可靠，按 `round((总数 - 不可靠数) / 总数 × 20)` 计分；全成功 `ok`，成功率 `>= 0.5` 为 `warn`，否则 `fail` |
 | `latency-hotspot` | 耗时与卡顿检查 | `running` 且超过 10 分钟无更新（`STALL_THRESHOLD_MS = 10 × 60_000`）判卡顿：每个扣 6、最多扣 12，`fail`；无卡顿时若最慢 Span 超过 5 分钟扣 4（`warn`）；否则满分 |
 | `token-efficiency` | Token 效率 | 存在“失败且单子 Agent 输入+输出 Token 超过 2,000,000”（`LARGE_AGENT_TOKEN_THRESHOLD`）时，每个扣 8、最多扣 20，`fail`；否则满分 |
+| `gate_verification_depth`（v2.2.0 防伪门禁） | 真门禁覆盖 | 无实质代码改动（`hasSubstantiveCodeChange` 为假，如只读/审计流水线）满分；有代码改动且已通过 `regression` 或 `functional` 门禁满分；有代码改动但 0 门禁扣 15（`warn`，`存在代码改动但尚未执行任何验证门禁（请补充历史回归或功能验收）`）；仅通过 `build` / `check` 等构建与基础检查扣 15（`warn`，`仅通过构建/基础检查，尚未执行历史回归或功能验收（禁止仅凭 build 宣称完成）`） |
 
 - 跨会话监控 `buildCrossSessionMonitor`：按 `hostConversationId ?? '(未绑定会话)'` 分组，汇总活跃/等待宿主/失败/卡顿子 Agent 数、强弱模型实测占比、总 Token，可选附带 `evalScore` 与告警；按 `updatedAt` 倒序返回，支持 `activeOnly` 与 `limit`。
 
@@ -411,7 +412,7 @@ interface RunStore {
   - `enabled = false` 时返回空告警；
   - `overBudget`：`ratio.totalTokens > 0` 且 `actualStrongRatio > targetStrongRatio + 0.05`（`SUPERVISOR_RATIO_ALERT_BUFFER`）；
   - `bypassDetected`：自上次派发子 Agent 起 `transcript.jsonl` 字节增量（基线取 `lastSpawnHostBytes ?? primaryHostBaselineBytes ?? 当前字节数`）折算 Token `>= 25,000`（`SUPERVISOR_BYPASS_TOKEN_THRESHOLD`）且当前无在途本地子 Agent（`waiting_host` 或 `local` 的 `running` / `queued` 都算在途）；
-  - 触发任一告警时生成 `modelReminder`：`⚠️ [AgentSidecar 监督提醒] ... 请立即停止主对话重度操作，把编码/修复/批量检索用 spawn_agent 下沉给 DeepSeek 执行。`
+  - 触发任一告警时生成 `modelReminder`：`⚠️ [AgentSidecar 监督提醒] ... 请立即停止主对话重度操作，把编码/修复/批量检索用 spawn_agent 下沉给子 Agent 执行。`
 - **双向监督**：
   - 主 AI 侧：`finalizeModelFacingText` 将 `modelReminder` 拼在模型可见返回文本最顶部；`getSnapshot` 返回 `supervisorAlerts`，右侧面板顶栏下方同步展示告警横幅；
   - 子 Agent 侧：`pipeline_wait` 遇到 `waiting_host` 会立即返回 `⚠️` 提醒，主 AI 必须亲自执行宿主模型任务并回写；

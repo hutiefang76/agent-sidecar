@@ -1684,6 +1684,20 @@ export function computeDagLayout(
     return count * BAND_HEADER_GAP;
   };
 
+  /**
+   * v2.2.1：直派两层模式（dag.nodes 中不存在 internal_boss 节点）自动压缩空层坐标：
+   * - layer 编号语义保持不变（兼容既有硬约束与节点数据）；
+   * - 视觉坐标按「非空层顺序」重排，彻底消除空层造成的空白间隙，
+   *   两层模式下「外部层 → 执行与门禁」紧凑排列，无大块空白；
+   * - 三层模式（存在 internal_boss）各层连续，映射为恒等，渲染完全不变。
+   */
+  const visualLayerIndex = new Map<number, number>();
+  activeLayers.forEach((layer, index) => visualLayerIndex.set(layer, index));
+  const visualLayerIndexOf = (layer: number): number =>
+    visualLayerIndex.get(layer) ?? 0;
+  const visualLayerCount = Math.max(1, activeLayers.length);
+  const lastActiveLayer = activeLayers[activeLayers.length - 1] ?? maxLayer;
+
   // 5) 同层均匀排布 + 每层整体居中（展开链成员同排紧凑相邻，绝不重叠）
   const chainGap = Math.max(8, Math.min(nodeGap, 16));
   const unitCrossExtent = (unitId: string): number => {
@@ -1702,12 +1716,12 @@ export function computeDagLayout(
     direction === 'TB' ? nodeWidth : nodeHeight,
     ...unitsByLayer.map((unitIds) => layerCrossExtent(unitIds)),
   );
-  const layerCount = maxLayer + 1;
+  const layerCount = visualLayerCount;
   const layerDepth = direction === 'TB' ? nodeHeight : nodeWidth;
   const totalDepth =
     layerCount * layerDepth +
     (layerCount - 1) * layerGap +
-    bandHeaderOffsetForLayer(maxLayer);
+    bandHeaderOffsetForLayer(lastActiveLayer);
   const width =
     direction === 'TB' ? maxCross + padding * 2 : totalDepth + padding * 2;
   const height =
@@ -1731,10 +1745,10 @@ export function computeDagLayout(
           x = cursor + memberIndex * (nodeWidth + chainGap);
           y =
             padding +
-            layer * (nodeHeight + layerGap) +
+            visualLayerIndexOf(layer) * (nodeHeight + layerGap) +
             bandHeaderOffsetForLayer(layer);
         } else {
-          x = padding + layer * (nodeWidth + layerGap);
+          x = padding + visualLayerIndexOf(layer) * (nodeWidth + layerGap);
           y = cursor + memberIndex * (nodeHeight + chainGap);
         }
         const retryChain = chainSummaryByRep.get(id);
@@ -2087,9 +2101,9 @@ export function computeDagLayout(
   const depthStart = (layer: number) =>
     direction === 'TB'
       ? padding +
-        layer * (nodeHeight + layerGap) +
+        visualLayerIndexOf(layer) * (nodeHeight + layerGap) +
         bandHeaderOffsetForLayer(layer)
-      : padding + layer * (nodeWidth + layerGap);
+      : padding + visualLayerIndexOf(layer) * (nodeWidth + layerGap);
   const bands: DagLayerBand[] = bandDefs.map((def) => {
     const headerGap = direction === 'TB' ? BAND_HEADER_GAP : 0;
     const bandY = depthStart(def.layerFrom) - headerGap;

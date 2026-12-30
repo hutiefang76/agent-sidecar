@@ -153,18 +153,18 @@ function makeCustomPreset(index: number): WorkflowPreset {
   };
 }
 
-/* ------------------ 测试 1：版本号统一 2.2.0 ------------------ */
+/* ------------------ 测试 1：版本号统一 2.2.1 ------------------ */
 
-test('1. APP_VERSION === 2.2.0 且与 package.json、plugin/plugin.json 一致', () => {
+test('1. APP_VERSION === 2.2.1 且与 package.json、plugin/plugin.json 一致', () => {
   const pkg = JSON.parse(
     fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
   ) as { version: string };
   const plugin = JSON.parse(
     fs.readFileSync(new URL('../plugin/plugin.json', import.meta.url), 'utf8'),
   ) as { version: string };
-  assert.equal(APP_VERSION, '2.2.0');
-  assert.equal(pkg.version, '2.2.0');
-  assert.equal(plugin.version, '2.2.0');
+  assert.equal(APP_VERSION, '2.2.1');
+  assert.equal(pkg.version, '2.2.1');
+  assert.equal(plugin.version, '2.2.1');
   assert.equal(pkg.version, APP_VERSION);
   assert.equal(plugin.version, APP_VERSION);
 });
@@ -475,8 +475,11 @@ test('5. aggregateChildStatus 对 paused / waiting_host 子节点不误判为 pe
     'paused',
     '存在 paused 子节点时聚合状态必须为 paused 而非 pending',
   );
-  const virtualBoss = pausedDag.nodes.find((n) => n.id === 'boss:internal');
-  assert.equal(virtualBoss?.canonicalStatus, 'paused');
+  assert.equal(
+    pausedDag.nodes.some((n) => n.id === 'boss:internal'),
+    false,
+    '未激活内部主 Agent 时两层直派图不应生成 boss:internal 占位节点',
+  );
 
   const waitingAgent = makeAgent({
     id: 'ag-v130-waiting',

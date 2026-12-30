@@ -142,18 +142,18 @@ function makePendingAdapter(id: string): WorkerAdapter {
   };
 }
 
-/* ------------------ 测试 1：版本号统一 2.2.0 ------------------ */
+/* ------------------ 测试 1：版本号统一 2.2.1 ------------------ */
 
-test('1. APP_VERSION === 2.2.0 且与 package.json、plugin/plugin.json 一致', () => {
+test('1. APP_VERSION === 2.2.1 且与 package.json、plugin/plugin.json 一致', () => {
   const pkg = JSON.parse(
     fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
   ) as { version: string };
   const plugin = JSON.parse(
     fs.readFileSync(new URL('../plugin/plugin.json', import.meta.url), 'utf8'),
   ) as { version: string };
-  assert.equal(APP_VERSION, '2.2.0');
-  assert.equal(pkg.version, '2.2.0');
-  assert.equal(plugin.version, '2.2.0');
+  assert.equal(APP_VERSION, '2.2.1');
+  assert.equal(pkg.version, '2.2.1');
+  assert.equal(plugin.version, '2.2.1');
 });
 
 /* ------------------ 测试 2：拟人化命名与 harness 归一 ------------------ */
@@ -1033,7 +1033,7 @@ test('9. buildPipelineDag：assign 分工 / race 赛马 / 专属审核（parentA
     }
   };
 
-  // 场景 A：3 个执行者 assign 分工（v1.2.0 零猜测：无显式父节点统一由 internal_boss 连 assign）
+  // 场景 A：3 个执行者 assign 分工（v2.2.1 两层直派：无显式父节点统一由 host:external 连 assign，不生成 boss:internal 占位节点）
   const assignAgents = [1, 2, 3].map((i) =>
     makeAgent({
       id: `ag-assign-${i}`,
@@ -1053,7 +1053,7 @@ test('9. buildPipelineDag：assign 分工 / race 赛马 / 专属审核（parentA
     assert.equal(inbound.length, 1, `${agent.id} 应只有一条分工入边`);
     assert.equal(inbound[0].canonicalKind, 'assign');
     assert.equal(inbound[0].label, CANONICAL_EDGE_META.assign.label);
-    assert.equal(inbound[0].from, 'boss:internal');
+    assert.equal(inbound[0].from, 'host:external');
   }
   assert.equal(
     dagAssign.nodes.find((n) => n.id === 'host:external')?.canonicalStatus,
@@ -1061,13 +1061,17 @@ test('9. buildPipelineDag：assign 分工 / race 赛马 / 专属审核（parentA
     '全部子节点结束时 external_host 归一为 completed',
   );
   assert.ok(
-    dagAssign.edges.some(
+    !dagAssign.nodes.some((n) => n.id === 'boss:internal'),
+    '未激活内部主 Agent 时两层直派图不应生成 boss:internal 占位节点',
+  );
+  assert.ok(
+    !dagAssign.edges.some(
       (e) =>
         e.from === 'host:external' &&
         e.to === 'boss:internal' &&
         e.canonicalKind === 'delegate',
     ),
-    '固定主干边 host:external → boss:internal（委派）必须存在',
+    '两层直派模式不应存在 host:external → boss:internal（委派）主干边',
   );
 
   // 场景 B：2 个同 taskGroup 节点 race 赛马

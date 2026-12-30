@@ -188,7 +188,7 @@ export const DEFAULT_PROFILES: RatioProfile[] = [
   {
     id: 'ratio-1',
     name: '1% 极致托管',
-    description: '主 AI 仅发 1 次令并看终态摘要，全链路下沉 Reasonix DeepSeek 自主闭环',
+    description: '主 AI 仅发 1 次令并看终态摘要，全链路下沉低成本子 Agent 自主闭环',
     targetStrongRatio: 0.01,
     phaseRoles: {
       plan: 'executor-deepseek',
@@ -202,7 +202,7 @@ export const DEFAULT_PROFILES: RatioProfile[] = [
   {
     id: 'ratio-10',
     name: '10% 极致省流（推荐日常）',
-    description: '主 AI 负责拆解与终审，编码、修复循环与初审全部下沉 Reasonix DeepSeek',
+    description: '主 AI 负责拆解与终审，编码、修复循环与初审全部下沉低成本子 Agent',
     targetStrongRatio: 0.1,
     phaseRoles: {
       plan: 'reviewer-deepseek',

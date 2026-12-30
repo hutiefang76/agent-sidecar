@@ -64,9 +64,9 @@ import {
   groupPipelinesBySession,
   hasNewerUiVersion,
   isServerVersionNewer,
-  needsGateVerificationNotice,
   parsePipelineIdFromSearch,
   resolveGateKind,
+  resolveGateVerificationNotice,
   stripGateDurationNoise,
   stripRedundantHostSessionPrefix,
   type SessionGroup,
@@ -3132,16 +3132,23 @@ export function App(): React.ReactElement {
     });
   }, [activePipeline]);
 
-  /** v2.2.0：有代码改动但只通过构建/基础检查（无任何通过的 regression / functional 门禁）时的温和提醒 */
-  const showGateCoverageNotice = useMemo(() => {
+  /**
+   * v2.2.1：0 门禁 / 浅门禁提醒统一口径（对齐后端口径）：
+   * - 有代码改动且 0 门禁 → 「存在代码改动，尚未运行历史回归或功能验收门禁」；
+   * - 有代码改动且仅通过 build / check → 「仅通过构建/基础检查，尚未验证历史回归与新功能」；
+   * - 通过任一 regression / functional 门禁，或编码尚未结束（全部 running 且流水线仍 active）时不提醒。
+   */
+  const gateCoverageNotice = useMemo(() => {
     const codeChangeAgents = pipelineAgents.filter(
       (agent) => (agent as AgentRunWithV110).isInternalBoss !== true,
     );
-    return needsGateVerificationNotice({
+    return resolveGateVerificationNotice({
       gates: gateCoverageGates,
       agents: codeChangeAgents,
+      pipelineStatus: activePipeline?.status,
     });
-  }, [gateCoverageGates, pipelineAgents]);
+  }, [gateCoverageGates, pipelineAgents, activePipeline?.status]);
+  const showGateCoverageNotice = gateCoverageNotice.needed;
 
   const supervisorAlerts = snap?.supervisorAlerts ?? [];
   const supervisorAlertsKey = supervisorAlerts.join('|');
@@ -3963,7 +3970,7 @@ export function App(): React.ReactElement {
           <div className="panel-section-title">确定性门禁 (0-Token)</div>
           {showGateCoverageNotice && (
             <div className="gate-coverage-hint" role="status">
-              仅通过构建/基础检查，尚未验证历史回归与新功能
+              {gateCoverageNotice.message}
             </div>
           )}
           {activePipeline.gates.slice(-5).map((g) => {
@@ -6004,6 +6011,21 @@ export function App(): React.ReactElement {
     });
     // v1.2.0：待激活内部主 Agent 次行简洁显示「0 Token · 待激活」，真实态显示「状态 · Harness · actualModel」
     const bossVirtual = bossNodeExt?.isVirtual === true;
+    /**
+     * v2.2.1：直派两层模式（dag.nodes 中不存在 internal_boss 节点）不再硬插
+     * 「项目经理-Max · 0 Token · 待激活」占位项：
+     * - 存在 internal_boss 节点（三层模式）→ 如实展示；
+     * - 或 Boss 已被真实激活（真实 Agent 记录 / 非 idle 的 Boss 会话 / 已有对话记录）→ 保留入口；
+     * - 其余情况（无节点、无真实记录、空 Boss 会话）直接隐藏占位。
+     */
+    const bossHasConversation = Boolean(
+      activeBoss && (activeBoss.messages?.length ?? 0) > 0,
+    );
+    const bossSessionActive =
+      activeBoss !== undefined && activeBoss.status !== 'idle';
+    const showBossRailItem = Boolean(
+      bossNode || internalBossAgent || bossHasConversation || bossSessionActive,
+    );
     return (
       <aside
         className={`agent-rail ${compact ? 'agent-rail-narrow' : ''}`}
@@ -6107,7 +6129,7 @@ export function App(): React.ReactElement {
                 </span>
               </button>
             )}
-            {(internalBossAgent || bossNode || activeBoss) && (
+            {showBossRailItem && (
               <button
                 type="button"
                 className={`agent-rail-item agent-rail-boss ${
@@ -7090,16 +7112,20 @@ export function App(): React.ReactElement {
         </div>
       )}
 
-      {/* v2.2.0：只通过构建/基础检查时的柔和琥珀提示（通过任一历史回归或功能验收门禁后自动消失） */}
+      {/* v2.2.1：有代码改动但缺历史回归/功能验收门禁时的柔和琥珀提示（0 门禁 / 仅通过构建检查分别精准提示；通过任一深层门禁后自动消失） */}
       {!replay && activePipeline && showGateCoverageNotice && (
         <div
           className="gate-coverage-notice"
           role="status"
-          title="当前通过的门禁仅覆盖构建 / 常规检查；建议补充或通过历史回归、功能验收门禁后再收口。"
+          title={
+            gateCoverageNotice.level === 'no_gate'
+              ? '存在代码改动但尚未运行任何门禁；建议补充或通过历史回归、功能验收门禁后再收口。'
+              : '当前通过的门禁仅覆盖构建 / 常规检查；建议补充或通过历史回归、功能验收门禁后再收口。'
+          }
         >
           <span className="gate-coverage-notice-dot" aria-hidden="true" />
           <span className="gate-coverage-notice-text">
-            仅通过构建/基础检查，尚未验证历史回归与新功能
+            {gateCoverageNotice.message}
           </span>
         </div>
       )}

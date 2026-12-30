@@ -110,7 +110,7 @@ export interface RetryPolicyConfig {
  */
 export type DagNodeKind =
   | 'external_host'    // 外部主 AI（Antigravity / Codex）
-  | 'internal_boss'    // 内部主 Agent（项目经理 / Boss，未启用真实 Boss 时为 0 Token 待激活内部主 Agent）
+  | 'internal_boss'    // 内部主 Agent（项目经理 / Boss；v2.2.1 起仅真正激活内部主 Agent 时才生成，外部主直派两层模式不生成占位节点）
   | 'agent'            // 子 Agent 执行/续跑/修复/审核节点
   | 'gate';            // 0-Token 门禁节点
 
@@ -398,7 +398,7 @@ export interface DagNode {
   taskPattern?: TaskPattern;
   /** v1.1.0：赛马/分工分组标识（同组节点共享分组） */
   taskGroup?: string;
-  /** v1.2.0：是否虚拟节点（外部主 / 未启用真实 Boss 时的 0 Token 待激活内部主 Agent） */
+  /** v1.2.0：是否虚拟节点（外部主固定为虚拟入口；v2.2.1 起未激活内部主时不再生成虚拟 internal_boss 占位节点） */
   isVirtual?: boolean;
   /** v1.2.0：审核结论（与 canonicalStatus 进程状态严格分离） */
   reviewVerdict?: 'pass' | 'reject';

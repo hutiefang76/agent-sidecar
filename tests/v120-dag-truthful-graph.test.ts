@@ -148,24 +148,24 @@ function assertOnlyFixedKinds(nodes: Array<{ kind: string }>, label: string): vo
   }
 }
 
-/* ------------------ 测试 1：版本号统一 2.2.0 ------------------ */
+/* ------------------ 测试 1：版本号统一 2.2.1 ------------------ */
 
-test('1. APP_VERSION === 2.2.0 且与 package.json、plugin/plugin.json 一致', () => {
+test('1. APP_VERSION === 2.2.1 且与 package.json、plugin/plugin.json 一致', () => {
   const pkg = JSON.parse(
     fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
   ) as { version: string };
   const plugin = JSON.parse(
     fs.readFileSync(new URL('../plugin/plugin.json', import.meta.url), 'utf8'),
   ) as { version: string };
-  assert.equal(APP_VERSION, '2.2.0');
-  assert.equal(pkg.version, '2.2.0');
-  assert.equal(plugin.version, '2.2.0');
+  assert.equal(APP_VERSION, '2.2.1');
+  assert.equal(pkg.version, '2.2.1');
+  assert.equal(plugin.version, '2.2.1');
 });
 
-/* ------------------ 测试 2：固定 4 类节点 + 恒存 internal_boss 虚拟中枢 ------------------ */
+/* ------------------ 测试 2：固定 4 类节点 + 外部主直派两层图不生成 boss:internal 占位卡 ------------------ */
 
-test('2. 固定 4 类节点：0 子 Agent、无 Boss 的流水线仍固定有 external_host + 虚拟 internal_boss（isVirtual/tokens=0）与主干分工边', () => {
-  // 场景 A：0 个子 Agent、无 Boss
+test('2. 固定 4 类节点：外部主直派（未激活内部主）两层图只含 external_host + agent/gate，绝不生成 boss:internal（0 Token · 待激活）占位节点与委派边', () => {
+  // 场景 A：0 个子 Agent、无 Boss → 两层直派
   const emptyPipeline = makePipeline({
     id: 'pf-v120-empty',
     hostKind: 'codex',
@@ -179,25 +179,27 @@ test('2. 固定 4 类节点：0 子 Agent、无 Boss 的流水线仍固定有 ex
   assert.equal(hostNodes[0].isVirtual, true);
   assert.equal(hostNodes[0].canonicalStatus, 'pending');
   const bossNodes = emptyDag.nodes.filter((n) => n.kind === 'internal_boss');
-  assert.equal(bossNodes.length, 1, 'internal_boss 固定 1 个（始终存在）');
-  assert.equal(bossNodes[0].id, 'boss:internal');
-  assert.equal(bossNodes[0].isVirtual, true, '未启用真实 Boss 时为待激活内部主 Agent');
-  assert.equal(bossNodes[0].tokens, 0, '待激活内部主 Agent 0 Token');
-  assert.equal(bossNodes[0].displayName, '项目经理-Max');
-  assert.equal(bossNodes[0].title, '项目经理-Max');
-  assert.equal(bossNodes[0].subtitle, '0 Token · 待激活');
-  assert.equal(bossNodes[0].allowHumanChat, true, '允许详情页发消息一键激活');
-  assert.equal(bossNodes[0].canonicalStatus, 'pending');
-  const trunk = emptyDag.edges.find(
-    (e) => e.from === 'host:external' && e.to === 'boss:internal',
+  assert.equal(
+    bossNodes.length,
+    0,
+    '未激活真实 Boss 时绝不再生成 boss:internal 占位节点',
   );
-  assert.ok(trunk, '固定存在 external_host → internal_boss 边');
-  assert.equal(trunk?.canonicalKind, 'delegate');
-  assert.equal(trunk?.label, '委派');
+  assert.ok(
+    !emptyDag.nodes.some(
+      (n) => n.id === 'boss:internal' || n.subtitle === '0 Token · 待激活',
+    ),
+    '两层直派图不得出现 boss:internal 或「0 Token · 待激活」占位卡',
+  );
+  assert.ok(
+    !emptyDag.edges.some(
+      (e) => e.from === 'boss:internal' || e.to === 'boss:internal',
+    ),
+    '两层直派图不得出现指向 / 来自 boss:internal 的边',
+  );
   assert.equal(normalizeEdgeKind('delegate'), 'delegate');
   assert.equal(normalizeEdgeKind('委派'), 'delegate');
 
-  // 场景 B：含子 Agent、门禁与失败上报的流水线，节点类型同样严格只属于固定 4 类
+  // 场景 B：含子 Agent、门禁与失败上报的流水线（无 Boss），节点类型同样严格只属于固定 4 类
   const busyPipeline = makePipeline({
     id: 'pf-v120-busy',
     status: 'failed',
@@ -234,7 +236,38 @@ test('2. 固定 4 类节点：0 子 Agent、无 Boss 的流水线仍固定有 ex
   );
   assert.equal(
     busyDag.nodes.filter((n) => n.kind === 'internal_boss').length,
-    1,
+    0,
+    '外部主直派两层图不生成 internal_boss 占位节点',
+  );
+  // 顶层子 Agent 与未声明目标的旧门禁直接由 host:external 连出，失败上报直接回连 host:external
+  assert.ok(
+    busyDag.edges.some(
+      (e) =>
+        e.from === 'host:external' &&
+        e.to === busyAgent.id &&
+        e.canonicalKind === 'assign',
+    ),
+    '顶层子 Agent 应由 host:external 直接以分工边连出',
+  );
+  assert.ok(
+    busyDag.edges.some(
+      (e) =>
+        e.from === 'host:external' &&
+        e.to === 'gate:gate-busy-1' &&
+        e.canonicalKind === 'assign' &&
+        e.label === '验证',
+    ),
+    '未声明目标的旧门禁应由 host:external 直接以「验证」边连出',
+  );
+  assert.ok(
+    busyDag.edges.some(
+      (e) =>
+        e.from === busyAgent.id &&
+        e.to === 'host:external' &&
+        e.canonicalKind === 'report' &&
+        e.label === '汇报',
+    ),
+    '两层直派模式失败上报应直接以 report 边回连 host:external',
   );
   const busyKinds = busyDag.nodes.map((n) => n.kind as string);
   assert.ok(!busyKinds.includes('report_host'));
@@ -244,7 +277,7 @@ test('2. 固定 4 类节点：0 子 Agent、无 Boss 的流水线仍固定有 ex
 
 /* ------------------ 测试 3：零猜测（绝不按时间窗口猜测连线） ------------------ */
 
-test('3. 零猜测：5 秒内连续创建 2 个无 parentAgentIds/无 taskGroup 的 Agent 互不连边，均从 internal_boss 分工连出；后续无显式父节点的 review/repair 也不按时间猜挂', () => {
+test('3. 零猜测：5 秒内连续创建 2 个无 parentAgentIds/无 taskGroup 的 Agent 互不连边，两层直派均直接从 host:external 分工连出；后续无显式父节点的 review/repair 也不按时间猜挂', () => {
   const t0 = Date.parse('2026-12-27T10:00:00.000Z');
   const at = (offsetMs: number): string => new Date(t0 + offsetMs).toISOString();
   const pipeline = makePipeline({
@@ -299,7 +332,11 @@ test('3. 零猜测：5 秒内连续创建 2 个无 parentAgentIds/无 taskGroup 
   for (const agent of [a1, a2, reviewer, repairer]) {
     const inbound = dag.edges.filter((e) => e.to === agent.id);
     assert.equal(inbound.length, 1, `${agent.id} 只应有一条真实入边（零猜测）`);
-    assert.equal(inbound[0].from, 'boss:internal', `${agent.id} 应挂在 internal_boss 下`);
+    assert.equal(
+      inbound[0].from,
+      'host:external',
+      `${agent.id} 在两层直派模式下应直接挂在 host:external 下`,
+    );
     assert.equal(inbound[0].canonicalKind, 'assign');
     assert.equal(inbound[0].label, '分工');
   }
@@ -316,15 +353,18 @@ test('3. 零猜测：5 秒内连续创建 2 个无 parentAgentIds/无 taskGroup 
     }
   }
 
-  // 虚拟 internal_boss 按子节点聚合状态：存在 running → running
-  const bossNode = dag.nodes.find((n) => n.id === 'boss:internal');
-  assert.equal(bossNode?.isVirtual, true);
-  assert.equal(bossNode?.canonicalStatus, 'running');
+  // 两层直派模式：不生成 boss:internal 占位节点，host:external 按子节点聚合状态：存在 running → running
+  const hostNode = dag.nodes.find((n) => n.id === 'host:external');
+  assert.equal(hostNode?.canonicalStatus, 'running');
+  assert.ok(
+    !dag.nodes.some((n) => n.id === 'boss:internal'),
+    '未激活内部主 Agent 时不应生成 boss:internal 占位节点',
+  );
 });
 
 /* ------------------ 测试 4：真实关系连线（赛马 / 审核 / 打回 / 门禁 targetAgentIds） ------------------ */
 
-test('4. 真实关系连线：同 taskGroup → 赛马；显式 parentAgentIds + review → 审核；打回 → 打回；门禁 targetAgentIds → 验证，未声明目标挂 internal_boss（保留 assign 语义但标签为验证）', async () => {
+test('4. 真实关系连线：同 taskGroup → 赛马；显式 parentAgentIds + review → 审核；打回 → 打回；门禁 targetAgentIds → 验证，未声明目标由 host:external 直接连出（保留 assign 语义但标签为验证）', async () => {
   const pipeline = makePipeline({
     id: 'pf-v120-relations',
     status: 'completed',
@@ -358,7 +398,7 @@ test('4. 真实关系连线：同 taskGroup → 赛马；显式 parentAgentIds +
   for (const agent of [race1, race2]) {
     const inbound = raceDag.edges.filter((e) => e.to === agent.id);
     assert.equal(inbound.length, 1, `${agent.id} 应只有一条赛马入边`);
-    assert.equal(inbound[0].from, 'boss:internal');
+    assert.equal(inbound[0].from, 'host:external');
     assert.equal(inbound[0].canonicalKind, 'race');
     assert.equal(inbound[0].label, '赛马');
   }
@@ -471,7 +511,7 @@ test('4. 真实关系连线：同 taskGroup → 赛马；显式 parentAgentIds +
     assert.equal(gateNode?.canonicalStatus, 'completed');
     assert.equal(gateNode?.gatePassed, true);
 
-    // 不传 targetAgentIds 的门禁：统一挂 internal_boss → gate（保留 assign 语义，标签仍为「验证」），绝不按时间猜挂到任意 Agent
+    // 不传 targetAgentIds 的门禁：两层直派模式由 host:external 直接连出（保留 assign 语义，标签仍为「验证」），绝不按时间猜挂到任意 Agent
     const gateNoTargets = await orch.runGate({
       pipelineId: gatePipeline.id,
       name: '无目标门禁',
@@ -485,7 +525,7 @@ test('4. 真实关系连线：同 taskGroup → 赛马；显式 parentAgentIds +
       (e) => e.to === gateNoTargetsNodeId,
     );
     assert.equal(noTargetInbound.length, 1);
-    assert.equal(noTargetInbound[0].from, 'boss:internal');
+    assert.equal(noTargetInbound[0].from, 'host:external');
     assert.equal(noTargetInbound[0].canonicalKind, 'assign');
     assert.equal(noTargetInbound[0].label, '验证');
   } finally {
@@ -594,7 +634,7 @@ test('5. 结论与状态分离：VERDICT: REJECT 自动落盘 reviewVerdict=reje
       '门禁失败时 targetAgentIds 真实连线仍为验证边',
     );
 
-    // 失败上报：不生成 report_host / report_boss 假节点，而是 reportedTo + report 回连边
+    // 失败上报：不生成 report_host / report_boss 假节点，而是 reportedTo + report 回连边（两层直派直接回连 host:external）
     const failedAgent = makeAgent({
       id: 'ag-v120-failed',
       pipelineId: 'pf-v120-report',
@@ -617,6 +657,10 @@ test('5. 结论与状态分离：VERDICT: REJECT 自动落盘 reviewVerdict=reje
     const reportKinds = reportDag.nodes.map((n) => n.kind as string);
     assert.ok(!reportKinds.includes('report_host'), '失败上报不生成 report_host 节点');
     assert.ok(!reportKinds.includes('report_boss'), '失败上报不生成 report_boss 节点');
+    assert.ok(
+      !reportDag.nodes.some((n) => n.id === 'boss:internal'),
+      '未激活内部主 Agent 时两层直派不生成 boss:internal 占位节点',
+    );
     const failedNode = reportDag.nodes.find((n) => n.id === failedAgent.id);
     assert.ok(failedNode, '失败 Agent 真实节点必须存在');
     assert.equal(failedNode!.reportedTo, 'external_host');
@@ -625,21 +669,11 @@ test('5. 结论与状态分离：VERDICT: REJECT 自动落盘 reviewVerdict=reje
       reportDag.edges.some(
         (e) =>
           e.from === failedAgent.id &&
-          e.to === 'boss:internal' &&
-          e.canonicalKind === 'report' &&
-          e.label === '汇报',
-      ),
-      '失败节点应连一条 report 回连边到内部主 Agent',
-    );
-    assert.ok(
-      reportDag.edges.some(
-        (e) =>
-          e.from === 'boss:internal' &&
           e.to === 'host:external' &&
           e.canonicalKind === 'report' &&
           e.label === '汇报',
       ),
-      '上报外部主 AI 时应连一条 report 回连边到 host:external',
+      '两层直派模式失败节点应直接连一条 report 回连边到外部主 host:external',
     );
     assert.equal(reportDag.pendingReportNodeId, failedAgent.id);
   } finally {

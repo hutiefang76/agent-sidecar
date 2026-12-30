@@ -368,6 +368,20 @@ const gateVerificationDepthRule: EvalRule = {
       };
     }
     const gates = ctx.pipeline.gates ?? [];
+    const penalty = 15;
+    // v2.2.1：区分「有代码改动但 0 门禁」与「仅通过 build/check」两类伪门禁形态，告警文案精准对应
+    if (gates.length === 0) {
+      return {
+        ruleId: 'gate_verification_depth',
+        label: '真门禁覆盖',
+        score: clampScore(maxScore - penalty, maxScore),
+        maxScore,
+        severity: 'warn',
+        detail: '存在代码改动但尚未执行任何验证门禁（请补充历史回归或功能验收）',
+        suggestion:
+          '请补充运行历史回归单测（kind=regression）或功能/实机验收（kind=functional）',
+      };
+    }
     const passedKinds = new Set<GateKind>(
       gates.filter((g) => g.passed).map((g) => resolveGateKind(g)),
     );
@@ -381,7 +395,6 @@ const gateVerificationDepthRule: EvalRule = {
         detail: `已通过历史回归/功能验收门禁（通过分层：${Array.from(passedKinds).join('、')}）`,
       };
     }
-    const penalty = 15;
     return {
       ruleId: 'gate_verification_depth',
       label: '真门禁覆盖',

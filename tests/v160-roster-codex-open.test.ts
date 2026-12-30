@@ -100,39 +100,49 @@ function makePendingAdapter(id: string): WorkerAdapter {
   };
 }
 
-/* ------------------ 测试 1：版本号统一 2.2.0 ------------------ */
+/* ------------------ 测试 1：版本号统一 2.2.1 ------------------ */
 
-test('1. APP_VERSION === 2.2.0 且与 package.json、plugin/plugin.json 一致', () => {
+test('1. APP_VERSION === 2.2.1 且与 package.json、plugin/plugin.json 一致', () => {
   const pkg = JSON.parse(
     fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
   ) as { version: string };
   const plugin = JSON.parse(
     fs.readFileSync(new URL('../plugin/plugin.json', import.meta.url), 'utf8'),
   ) as { version: string };
-  assert.equal(APP_VERSION, '2.2.0');
-  assert.equal(pkg.version, '2.2.0');
-  assert.equal(plugin.version, '2.2.0');
+  assert.equal(APP_VERSION, '2.2.1');
+  assert.equal(pkg.version, '2.2.1');
+  assert.equal(plugin.version, '2.2.1');
   assert.equal(pkg.version, APP_VERSION);
   assert.equal(plugin.version, APP_VERSION);
 });
 
-/* ------------------ 测试 2：内部主 Agent 固定拟人名「项目经理-Max」 ------------------ */
+/* ------------------ 测试 2：外部主直派两层图隐藏 boss:internal 占位层；激活真实 Boss 后三层图 displayName 优先真实值 ------------------ */
 
-test('2. buildPipelineDag：未激活真实 Boss 时 internal_boss 的 displayName/title 固定为 项目经理-Max，激活后优先使用真实 boss displayName', () => {
+test('2. buildPipelineDag：未激活真实 Boss 时两层直派图不生成 boss:internal（0 Token · 待激活）占位节点；激活后 displayName/title 优先使用真实 boss displayName', () => {
   assert.equal(defaultInternalBossDisplayName(), '项目经理-Max');
 
   const pipeline = makePipeline({ id: 'pf-v160-boss-virtual' });
-  const virtualDag = buildPipelineDag(pipeline, []);
-  const virtualBossNodes = virtualDag.nodes.filter(
+  const directDag = buildPipelineDag(pipeline, []);
+  const directBossNodes = directDag.nodes.filter(
     (n) => n.kind === 'internal_boss',
   );
-  assert.equal(virtualBossNodes.length, 1);
-  assert.equal(virtualBossNodes[0].id, 'boss:internal');
-  assert.equal(virtualBossNodes[0].displayName, '项目经理-Max');
-  assert.equal(virtualBossNodes[0].title, '项目经理-Max');
-  assert.equal(virtualBossNodes[0].subtitle, '0 Token · 待激活');
-  assert.equal(virtualBossNodes[0].isVirtual, true);
-  assert.equal(virtualBossNodes[0].tokens, 0);
+  assert.equal(
+    directBossNodes.length,
+    0,
+    '未激活真实 Boss 时绝不再生成 boss:internal 占位节点',
+  );
+  assert.ok(
+    !directDag.nodes.some(
+      (n) => n.id === 'boss:internal' || n.subtitle === '0 Token · 待激活',
+    ),
+    '两层直派图不应出现 boss:internal 或「0 Token · 待激活」占位卡',
+  );
+  assert.ok(
+    !directDag.edges.some(
+      (e) => e.from === 'boss:internal' || e.to === 'boss:internal',
+    ),
+    '两层直派图不得出现指向 / 来自 boss:internal 的边',
+  );
 
   // 激活真实 Boss：优先使用真实 boss agent 的 displayName
   const bossAgent = makeAgent({

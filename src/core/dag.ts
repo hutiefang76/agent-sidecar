@@ -29,7 +29,10 @@ import {
 /*
  * 设计契约：
  * 1. 节点类型严格固定 4 类：external_host / internal_boss / agent / gate；
- *    external_host 与 internal_boss 恒存在（未启用真实 Boss 时 internal_boss 是 0 Token · 待激活的内部主 Agent）；
+ *    external_host 始终存在；internal_boss 仅在真正激活内部主 Agent 时生成（三层模式：
+ *    存在真实 Boss Agent / bossState 有真实对话消息 / 有显式上报到 boss:internal 的失败记录）；
+ *    v2.2.1 起，外部主直派且未激活内部主时（两层模式）绝不再生成「0 Token · 待激活」的
+ *    boss:internal 占位节点，顶层子 Agent 与门禁直接由 host:external 连出；
  *    彻底不再创建 report_boss / report_host / completed 假节点。
  * 2. 所有连线 100% 来自真实关系声明（attempt 重试链 / parentAgentId(s) / parentNodeIds /
  *    taskPattern / taskGroup / gate.targetAgentIds / reportedTo / pendingHostReport），
@@ -49,8 +52,6 @@ const PHASE_LABELS: Record<PipelinePhase, string> = {
 
 const HOST_NODE_ID = 'host:external';
 const BOSS_NODE_ID = 'boss:internal';
-
-const VIRTUAL_BOSS_SUBTITLE = '0 Token · 待激活';
 
 interface GateHistoryLike {
   id: string;
@@ -177,8 +178,9 @@ function defaultEdgeEmphasis(kind: DagEdgeKind): DagEdge['emphasis'] {
 
 /**
  * 动态构建流水线 DAG 图：
- * - 固定 4 类节点：external_host（1 个）/ internal_boss（恒存 1 个）/ agent（N 个）/ gate（N 个）；
- * - 100% 真实关系连线（零猜测）：主干委派边（外部主 → 内部主）+ 重试链 + 显式父节点 + taskGroup 赛马 + 显式门禁目标；
+ * - 固定 4 类节点：external_host（1 个）/ internal_boss（仅激活内部主 Agent 时 1 个）/ agent（N 个）/ gate（N 个）；
+ * - 100% 真实关系连线（零猜测）：三层模式主干委派边（外部主 → 内部主）+ 两层直派模式（外部主 → 子 Agent / 门禁）
+ *   + 重试链 + 显式父节点 + taskGroup 赛马 + 显式门禁目标；
  * - 汇报 / 失败上报 / 终审待办改为真实节点上的 reportedTo 标记 + report 回连边。
  */
 export function buildPipelineDag(
@@ -278,10 +280,22 @@ export function buildPipelineDag(
   const bossAgent =
     (boss?.bossAgentId ? agentById.get(boss.bossAgentId) : undefined) ??
     sortedAgents.find(isBossSelfAgent);
-  const hasRealBoss =
-    Boolean(bossAgent) ||
-    Boolean(boss?.bossAgentId) ||
-    (boss?.messages?.length ?? 0) > 0;
+  // v2.2.1：是否存在显式上报到 boss:internal 的失败记录（决定是否判定为已激活的内部主三层模式）
+  const hasExplicitBossReport =
+    sortedAgents.some((agent) => agent.reportedTo === 'internal_boss') ||
+    Boolean(
+      pipeline.pendingHostReport?.agentId &&
+        bossAgent &&
+        pipeline.pendingHostReport.agentId === bossAgent.id,
+    );
+  // v2.2.1：是否真正激活了内部主 Agent（三层模式）：
+  // 流水线里存在真实启动的 Boss Agent、或 bossState 中有真实对话消息、或有显式上报到 boss:internal 的失败记录。
+  // 未激活时（外部主直派两层模式）绝不生成「0 Token · 待激活」的 boss:internal 占位节点。
+  const hasRealInternalBoss = Boolean(
+    bossAgent ||
+      (boss && boss.messages && boss.messages.length > 0) ||
+      hasExplicitBossReport,
+  );
   // boss 自身已合并进 internal_boss 节点，不再重复注册为 agent 节点
   const childAgents = sortedAgents.filter((agent) => !isBossSelfAgent(agent));
 
@@ -327,28 +341,8 @@ export function buildPipelineDag(
     },
   });
 
-  /* ---------- 2. 内部主 Agent 节点：boss:internal（固定 1 个，始终存在） ---------- */
-  if (!hasRealBoss) {
-    // v1.6.0：内部主 Agent 固定拥有拟人化角色与名称「项目经理-Max」，不再显示冰冷的「内部主 Agent」
-    const virtualBossDisplayName = defaultBossDisplayName();
-    registerNode({
-      id: BOSS_NODE_ID,
-      kind: 'internal_boss',
-      title: virtualBossDisplayName,
-      subtitle: VIRTUAL_BOSS_SUBTITLE,
-      status: 'idle',
-      displayName: virtualBossDisplayName,
-      tokens: 0,
-      allowHumanChat: true,
-      isInternalBoss: true,
-      isVirtual: true,
-      createdAt: pipeline.createdAt,
-      meta: {
-        virtual: true,
-        reason: '未启用真实内部主 Agent，外部主直接派活',
-      },
-    });
-  } else {
+  /* ---------- 2. 内部主 Agent 节点：boss:internal（仅真正激活内部主 Agent 时生成，否则两层直派不建占位节点） ---------- */
+  if (hasRealInternalBoss) {
     const bossStatus: DagNode['status'] = boss
       ? (BOSS_STATUS_MAP[boss.status] ?? 'idle')
       : bossAgent
@@ -408,11 +402,14 @@ export function buildPipelineDag(
     });
   }
 
-  // 固定主干边：外部主 → 内部主（委派：外部主将任务委托给内部主 Agent 统筹调度）
-  addEdge(HOST_NODE_ID, BOSS_NODE_ID, 'dispatch', {
-    canonicalKind: 'delegate',
-    emphasis: 'normal',
-  });
+  // v2.2.1：仅三层模式（真正激活内部主 Agent）才存在「外部主 → 内部主」委派主干边；
+  // 两层直派模式下顶层子 Agent 与门禁直接从 host:external 连出，绝不经过不存在的虚拟项目经理
+  if (hasRealInternalBoss) {
+    addEdge(HOST_NODE_ID, BOSS_NODE_ID, 'dispatch', {
+      canonicalKind: 'delegate',
+      emphasis: 'normal',
+    });
+  }
 
   /* ---------- 3. 子 Agent 节点（每个真实 agent 一个节点，排除已合并的 boss 自身） ---------- */
   const usedDisplayNames = new Set<string>();
@@ -658,11 +655,12 @@ export function buildPipelineDag(
       continue;
     }
 
-    // 5.3 无显式父节点：统一从内部主 Agent（真实或虚拟）出发
+    // 5.3 无显式父节点：三层模式从内部主 Agent 出发；两层直派模式直接从外部主 host:external 连出
+    const defaultUpstreamId = hasRealInternalBoss ? BOSS_NODE_ID : HOST_NODE_ID;
     const canonicalKind: CanonicalEdgeKind =
       agent.taskPattern === 'race' || sharesTaskGroup(agent) ? 'race' : 'assign';
     addEdge(
-      BOSS_NODE_ID,
+      defaultUpstreamId,
       agent.id,
       canonicalKind === 'race' ? 'parallel' : 'dispatch',
       {
@@ -695,11 +693,16 @@ export function buildPipelineDag(
         });
       }
     } else {
-      // 未声明检查目标的旧门禁：统一挂在内部主 Agent 下（分工），绝不猜挂到任意 Agent
-      addEdge(BOSS_NODE_ID, gateNodeId, 'gate', {
-        canonicalKind: 'assign',
-        emphasis: gate.passed ? 'normal' : 'danger',
-      });
+      // 未声明检查目标的旧门禁：三层模式挂内部主 Agent（分工）；两层直派模式从外部主直接连出；绝不猜挂到任意 Agent
+      addEdge(
+        hasRealInternalBoss ? BOSS_NODE_ID : HOST_NODE_ID,
+        gateNodeId,
+        'gate',
+        {
+          canonicalKind: 'assign',
+          emphasis: gate.passed ? 'normal' : 'danger',
+        },
+      );
     }
   }
 
@@ -713,22 +716,30 @@ export function buildPipelineDag(
       agent.reportedTo ?? (isPendingTarget ? 'external_host' : undefined);
     if (!reportedTarget) continue;
     node.reportedTo = reportedTarget;
-    // 汇报回连内部主 Agent
-    addEdge(agent.id, BOSS_NODE_ID, 'report_boss', {
-      canonicalKind: 'report',
-      emphasis: 'report',
-    });
-    // 明确上报给外部主 AI 时，内部主再回连外部主（待主控处理）
-    if (reportedTarget === 'external_host') {
-      addEdge(BOSS_NODE_ID, HOST_NODE_ID, 'report_host', {
+    if (hasRealInternalBoss) {
+      // 汇报回连内部主 Agent
+      addEdge(agent.id, BOSS_NODE_ID, 'report_boss', {
+        canonicalKind: 'report',
+        emphasis: 'report',
+      });
+      // 明确上报给外部主 AI 时，内部主再回连外部主（待主控处理）
+      if (reportedTarget === 'external_host') {
+        addEdge(BOSS_NODE_ID, HOST_NODE_ID, 'report_host', {
+          canonicalKind: 'report',
+          emphasis: 'report',
+        });
+      }
+    } else {
+      // v2.2.1 两层直派模式：没有内部主节点，失败 / 汇报直接回连外部主 host:external
+      addEdge(agent.id, HOST_NODE_ID, 'report_host', {
         canonicalKind: 'report',
         emphasis: 'report',
       });
     }
   }
 
-  // 内部主 Agent 待外部主 AI 终审：只标记 + 回连边
-  if (boss && boss.status === 'needs_host_review') {
+  // 内部主 Agent 待外部主 AI 终审：只标记 + 回连边（仅三层模式存在该节点）
+  if (hasRealInternalBoss && boss && boss.status === 'needs_host_review') {
     const bossNode = nodeById.get(BOSS_NODE_ID);
     if (bossNode) bossNode.reportedTo = 'external_host';
     addEdge(BOSS_NODE_ID, HOST_NODE_ID, 'report_host', {
@@ -763,7 +774,7 @@ export function buildPipelineDag(
     nodeById.get(pendingHostReport.agentId)?.kind === 'agent'
   ) {
     pendingReportNodeId = pendingHostReport.agentId;
-  } else if (boss?.status === 'needs_host_review') {
+  } else if (hasRealInternalBoss && boss?.status === 'needs_host_review') {
     pendingReportNodeId = BOSS_NODE_ID;
   }
 

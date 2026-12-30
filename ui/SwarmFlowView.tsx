@@ -31,6 +31,7 @@ import {
   formatAgentDisplayName,
   formatAgentModelMeta,
   formatExternalHostLabel,
+  normalizeDagNodeKind,
   normalizeNodeStatus,
   type AgentRunWithV110,
   type CanonicalNodeStatus,
@@ -373,6 +374,26 @@ export function SwarmFlowView({
         ? computeDagLayout(activeDag, { expandedChains, density: activeDensity })
         : null,
     [activeDag, expandedChains, activeDensity],
+  );
+
+  /**
+   * v2.2.1：直派两层模式（dag.nodes 中不存在 internal_boss 节点）：
+   * - 不绘制空的「内部主控」虚线泳道框（即使布局结果中残留也过滤掉）；
+   * - 仅存在真实 internal_boss 节点（Boss 模式已激活）时完整保留三层泳道。
+   */
+  const hasInternalBossNode = useMemo(
+    () =>
+      (activeDag?.nodes ?? []).some(
+        (node) => normalizeDagNodeKind(node.kind) === 'internal_boss',
+      ),
+    [activeDag],
+  );
+  const visibleBands = useMemo(
+    () =>
+      (layout?.bands ?? []).filter(
+        (band) => band.key !== 'boss' || hasInternalBossNode,
+      ),
+    [layout, hasInternalBossNode],
   );
 
   /**
@@ -1261,8 +1282,10 @@ export function SwarmFlowView({
   return (
     <div
       className={`swarm-board dag-board dag-density-${activeDensity} ${
-        expanded || flowExpanded ? 'dag-board-expanded' : ''
-      } ${flowExpanded ? 'dag-board-fullscreen' : ''}`}
+        activeDag && !hasInternalBossNode ? 'dag-board-two-layer' : ''
+      } ${expanded || flowExpanded ? 'dag-board-expanded' : ''} ${
+        flowExpanded ? 'dag-board-fullscreen' : ''
+      }`}
     >
       {/* v2.1.0：工作流编排公示条（仅当流水线携带 Workflow 模式时由 App 注入；旧流水线为 null 不占位） */}
       {workflowPlanStrip}
@@ -1430,8 +1453,8 @@ export function SwarmFlowView({
                 <span className="dag-race-group-label">赛马对比组</span>
               </div>
             ))}
-            {/* v1.1.0 三层水平分组标识带：外部层 / 内部主控 / 执行与门禁 */}
-            {layout.bands.map((band) => (
+            {/* v1.1.0 三层水平分组标识带：外部层 / 内部主控 / 执行与门禁；v2.2.1 直派两层模式自动隐藏空的内部主控泳道 */}
+            {visibleBands.map((band) => (
               <div
                 key={band.key}
                 className={`dag-band dag-band-${band.key}`}

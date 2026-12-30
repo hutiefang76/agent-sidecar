@@ -6,7 +6,7 @@ import {
   type PipelineRecord,
 } from '../src/shared/types.js';
 import { APP_VERSION } from '../src/shared/version.js';
-import { isUuidLike } from './dag-layout.js';
+import { isUuidLike, normalizeNodeStatus } from './dag-layout.js';
 
 export type { GateKind };
 export { GATE_KINDS };
@@ -708,31 +708,110 @@ export function hasPassedDeepVerificationGate(
   });
 }
 
-/**
- * v2.2.0：缺历史回归 / 功能验收的温和提醒判定：
- * - 存在代码改动：任一子 Agent 有非空 filesTouched，或完成过 implement / repair；
- * - 存在已通过门禁，但没有任何通过的 regression / functional 门禁（全是 build / check）；
- * - 一旦通过任一 regression / functional 门禁立即返回 false（提示消失）。
- */
-export function needsGateVerificationNotice(input: {
+/** v2.2.1：改了代码但 0 门禁时的精准提示文案 */
+export const GATE_VERIFICATION_NO_GATE_MESSAGE =
+  '存在代码改动，尚未运行历史回归或功能验收门禁';
+/** v2.2.1：仅通过构建/基础检查时的精准提示文案 */
+export const GATE_VERIFICATION_SHALLOW_MESSAGE =
+  '仅通过构建/基础检查，尚未验证历史回归与新功能';
+
+export type GateVerificationNoticeLevel = 'none' | 'no_gate' | 'shallow';
+
+export interface GateVerificationNoticeInput {
   gates?: readonly GateCoverageEntry[] | null;
   agents?: readonly AgentChangeLike[] | null;
-}): boolean {
-  const agents = Array.isArray(input.agents) ? input.agents : [];
-  const hasCodeChanges = agents.some((agent) => {
+  /** v2.2.1：当前流水线状态（非 active 视为已收口，编码阶段已结束） */
+  pipelineStatus?: string | null;
+}
+
+export interface GateVerificationNotice {
+  needed: boolean;
+  level: GateVerificationNoticeLevel;
+  /** 无需提醒时为空串；需要提醒时返回两句精准文案之一 */
+  message: string;
+}
+
+/** 该子 Agent 是否已完成实质编码（implement / repair 且进程状态 completed） */
+export function isFinishedCodingAgent(
+  agent?: AgentChangeLike | null,
+): boolean {
+  if (!agent) return false;
+  const phase =
+    typeof agent.phase === 'string' ? agent.phase.trim().toLowerCase() : '';
+  if (phase !== 'implement' && phase !== 'repair') return false;
+  return normalizeNodeStatus(agent.status) === 'completed';
+}
+
+/**
+ * v2.2.1：是否存在实质代码改动（与后端口径对齐）：
+ * - 任一子 Agent 有非空 filesTouched；
+ * - 或存在已完成的 implement / repair 子 Agent。
+ */
+export function hasSubstantiveCodeChanges(
+  agents?: readonly AgentChangeLike[] | null,
+): boolean {
+  if (!Array.isArray(agents)) return false;
+  return agents.some((agent) => {
     if (!agent) return false;
     if (Array.isArray(agent.filesTouched) && agent.filesTouched.length > 0) {
       return true;
     }
-    const phase = typeof agent.phase === 'string' ? agent.phase : '';
-    return (
-      agent.status === 'completed' &&
-      (phase === 'implement' || phase === 'repair')
-    );
+    return isFinishedCodingAgent(agent);
   });
-  if (!hasCodeChanges) return false;
-  const gates = Array.isArray(input.gates) ? input.gates : [];
+}
+
+/**
+ * v2.2.1：0 门禁 / 浅门禁提醒统一判定（布尔 + 精准文案）：
+ * - 需要存在实质代码改动（filesTouched 非空 或 已完成 implement / repair 子 Agent）；
+ * - 避免刚开始写代码就弹黄条：仅当存在已完成的 implement / repair 节点，
+ *   或流水线已收口（非 active）且存在代码改动时才提醒；
+ * - 不存在任何已通过的 regression / functional 门禁时均需提醒，区分两句文案：
+ *   - 已通过门禁为 0 条 → `存在代码改动，尚未运行历史回归或功能验收门禁`；
+ *   - 仅通过 build / check → `仅通过构建/基础检查，尚未验证历史回归与新功能`；
+ * - 一旦通过任一 regression / functional 门禁立即返回无需提醒（提示消失）。
+ */
+export function resolveGateVerificationNotice(
+  input?: GateVerificationNoticeInput | null,
+): GateVerificationNotice {
+  const none: GateVerificationNotice = {
+    needed: false,
+    level: 'none',
+    message: '',
+  };
+  const agents = Array.isArray(input?.agents) ? input!.agents! : [];
+  if (!hasSubstantiveCodeChanges(agents)) return none;
+
+  const hasFinishedCoding = agents.some((agent) =>
+    isFinishedCodingAgent(agent),
+  );
+  const pipelineStatus = (input?.pipelineStatus ?? '').trim().toLowerCase();
+  const pipelineSettled =
+    Boolean(pipelineStatus) && pipelineStatus !== 'active';
+  if (!hasFinishedCoding && !pipelineSettled) return none;
+
+  const gates = Array.isArray(input?.gates) ? input!.gates! : [];
   const passedGates = gates.filter((gate) => gate && gate.passed === true);
-  if (passedGates.length === 0) return false;
-  return !hasPassedDeepVerificationGate(passedGates);
+  if (hasPassedDeepVerificationGate(passedGates)) return none;
+  if (passedGates.length === 0) {
+    return {
+      needed: true,
+      level: 'no_gate',
+      message: GATE_VERIFICATION_NO_GATE_MESSAGE,
+    };
+  }
+  return {
+    needed: true,
+    level: 'shallow',
+    message: GATE_VERIFICATION_SHALLOW_MESSAGE,
+  };
+}
+
+/**
+ * v2.2.1：缺历史回归 / 功能验收提醒（布尔判定，兼容既有调用方）：
+ * 判定细则与文案见 `resolveGateVerificationNotice`。
+ */
+export function needsGateVerificationNotice(
+  input?: GateVerificationNoticeInput | null,
+): boolean {
+  return resolveGateVerificationNotice(input).needed;
 }
