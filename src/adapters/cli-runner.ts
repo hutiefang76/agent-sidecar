@@ -240,12 +240,42 @@ export function runCliProcess(spec: CliProcessAttemptSpec): WorkerRunHandle {
 
   const spawnOnce = (): Promise<CliAttemptOutcome> =>
     new Promise<CliAttemptOutcome>((resolve) => {
-      const child = spawnImpl(bin, args, {
-        cwd,
-        env,
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      // 防御性包裹同步 spawn：Windows 在 shell:false 下拉起 .cmd/.bat 会同步抛出 EINVAL，
+      // 转换为清晰的中文错误结果，避免晦涩的未处理异常中断流水线。
+      const spawned = (() => {
+        try {
+          return {
+            ok: true as const,
+            child: spawnImpl(bin, args, {
+              cwd,
+              env,
+              windowsHide: true,
+              stdio: ['ignore', 'pipe', 'pipe'],
+            }),
+          };
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException | undefined)?.code;
+          const detail = err instanceof Error ? err.message : String(err);
+          const errorMessage =
+            code === 'EINVAL'
+              ? `无法启动 ${label}：Windows 禁止在不经过 shell 的情况下直接拉起 .cmd/.bat 文件（EINVAL）。请确认 .cmd 安全解包成功，或通过 *_JS 环境变量（如 REASONIX_JS / CODEX_JS）配置 node + 脚本入口路径。`
+              : `无法启动 ${label}: ${detail}`;
+          return { ok: false as const, errorMessage };
+        }
+      })();
+      if (!spawned.ok) {
+        resolve({
+          result: {
+            exitCode: 1,
+            sessionId: spec.getSessionId?.(),
+            error: spawned.errorMessage,
+          },
+          stderrText: '',
+          stdoutBytes: 0,
+        });
+        return;
+      }
+      const child = spawned.child;
       currentChild = child;
 
       let stdoutBuf = '';

@@ -715,6 +715,14 @@ export interface PipelineRecord {
   };
   /** 该流水线触发来源：外部主 AI / 内部老大 */
   origin?: 'external_host' | 'internal_boss';
+  /** v2.1.0：本次流水线选用的工作流预设 ID（内置 5 套之一、兼容别名解析后的标准 ID，或用户自定义预设 ID） */
+  workflowPresetId?: string;
+  /** v2.1.0：本次流水线选用的工作流预设展示名（开工公示用） */
+  workflowPresetName?: string;
+  /** v2.1.0：主 AI 自主选型理由（开工时向用户公示） */
+  workflowReason?: string;
+  /** v2.1.0：本次流水线固化的工作流步骤链（含阶段 / 标签 / 任务拓扑语义） */
+  workflowSteps?: WorkflowPresetStep[];
   /** 主 Agent（宿主）估算的 Token 消耗，用于补齐全局拼好饭占比 */
   primaryHostMetrics: UsageMetrics;
   /** 遥测数据结构版本 */
@@ -1019,7 +1027,7 @@ export interface WorkbenchConfig {
   retryPolicy?: RetryPolicyConfig;
   /** v1.3.0：流程预设列表（内置模板 + 个人自定义，缺省自动补齐内置默认） */
   workflowPresets?: WorkflowPreset[];
-  /** v1.3.0：当前生效的流程预设 ID（缺省 default-standard） */
+  /** v1.3.0：当前生效的流程预设 ID（v2.1.0 缺省 standard-dev，兼容旧别名 default-standard） */
   activeWorkflowPresetId?: string;
   /** 遥测数据结构版本 */
   schemaVersion?: number;

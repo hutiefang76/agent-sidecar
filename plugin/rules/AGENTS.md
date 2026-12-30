@@ -1,19 +1,30 @@
 # AgentSidecar（边车台）自动协作规则
 
-## 职责正交（不与 Maestro / Skills 冲突）
-- 遵守当前工作流或 Skill 的既定流程与阶段，AgentSidecar 绝不抢占业务流程。
-- 仅在进入多文件扫描、批量改码（≥3 文件）、单测编写、初审修复等可委派执行环节时，下沉给廉价子 Agent。
-- 不干扰纯问答与方案讨论、浏览器操作、1~2 文件精准小改。
+## 按需启用（不抢占现有工作流）
+- 不抢占用户现有的工作流 / Maestro / 全局规则与 Skill 流程：先遵守当前项目与工作流的既定阶段，AgentSidecar 只在以下时机启用：
+  - 用户明确要求使用 AgentSidecar；
+  - 进入多文件扫描、批量改码、单测编写、并行独立审核等可委派执行环节。
+- 纯问答、方案讨论、浏览器操作、1~2 文件精准小改不启用。
+
+## 启动规范：工作流谱系选型与主动公示
+- `pipeline_create` 时从 5 套工作流谱系自主选型：
+  - `quick-fix`：1~2 文件精准小改，单路执行 + 轻量验证；
+  - `standard-dev`：规划 → 编码 → 测试 → 独立只读审核 → 打回修复的标准闭环；
+  - `parallel-swarm`：多文件 / 多子任务并行拆分派发，汇总验收；
+  - `race-compare`：高不确定或多方案对比，多路赛马实现 + 独立审核择优；
+  - `audit-only`：只读审查 / 风险与测试缺口排查，不改码。
+- 选定后必须向用户**一句话简短公示**所选谱系与理由（例如：「本次采用 `standard-dev`：规划 → 编码 → 测试 → 只读审核闭环」）。
+- `pipeline_create` 后顺手调用一次 `workbench_open(conversationId)`：Codex 在 0 看板在线时会自动拉起浏览器跟随页；已有看板页面在线（SSE 活跃）时不重复弹窗。
 
 ## 目标比例 vs 实时比例
 - `ratio-10` 等档位是**目标比例（路由预算策略）**，用于决定各阶段模型路由；面板展示的是**实时比例（统计观测）**。
 - 原生 `PreToolUse` 钩子仅按主 AI 直接改文件数做尾部动作门禁（默认第 3 个不同文件弹窗审批、第 5 个硬拦截），零前缀缓存损耗。
+- 子 Agent 按当前配置路由到本机已接入的官方 CLI 适配器（不偏向单一模型），严禁在宿主内再嵌套调用自身 CLI。
 
 ## 会话隔离与防死等
 - 调用 `pipeline_create` / `agent_spawn` / `pipeline_run_loop` / `workbench_open` 时传入当前 `conversationId`（取自 `<user_information>`）与简短 `conversationTitle`。
-- `pipeline_create` 后顺手调用一次 `workbench_open(conversationId)` 自动绑定并刷新当前会话右侧面板。
 - `agent_spawn` / `pipeline_run_loop` 后禁止空口结束回合，必须调用 `pipeline_wait`（单次 90~120 秒）直到终态；遇 `waiting_host` 立即亲自执行并 `agent_report_host_result` 回写。
-- 工具返回顶部出现 `⚠️ [AgentSidecar 监督提醒]` 时，立刻收敛主 AI 重度读写，把剩余工作下沉给廉价子 Agent。
+- 工具返回顶部出现 `⚠️ [AgentSidecar 监督提醒]` 时，立刻收敛主 AI 重度读写，把剩余工作交给可委派的子 Agent。
 
 ---
 

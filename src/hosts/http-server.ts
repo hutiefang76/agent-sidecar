@@ -24,6 +24,10 @@ export interface HttpBridgeHandle {
   token: string;
   /** 只读访问器：获取本次 HTTP 桥鉴权 Token */
   getAuthToken(): string;
+  /** v2.1.0：只读访问器：返回当前活跃的 SSE 看板客户端连接数（供 Codex 智能自动拉起防重） */
+  getActiveSseClientCount(): number;
+  /** v2.1.0：实时查询当前活跃的 SSE 看板客户端连接数（复用单例时跨进程探测，绝不返回过时快照） */
+  getLiveSseClientCount?: () => Promise<number>;
   /** 为 true 表示未抢占端口，直接复用了同 dataDir 的既有固定端口单例 */
   reused?: boolean;
   close(): Promise<void>;
@@ -41,6 +45,8 @@ export interface ExistingPinhaofanHealth {
   version?: string;
   sameDataDir: boolean;
   dataDirHash?: string;
+  /** v2.1.0：探测时刻该实例在线 SSE 看板客户端数（老版本 /api/health 未提供该字段时省略） */
+  sseClients?: number;
 }
 
 /**
@@ -70,7 +76,7 @@ export function hashDataDir(dir: string): string {
  */
 export async function probeExistingPinhaofanHealth(
   port: number,
-  dataDir: string,
+  dataDir?: string,
   timeoutMs = 1200,
 ): Promise<ExistingPinhaofanHealth | undefined> {
   const controller = new AbortController();
@@ -85,6 +91,7 @@ export async function probeExistingPinhaofanHealth(
       app?: unknown;
       version?: unknown;
       dataDirHash?: unknown;
+      sseClients?: unknown;
     };
     if (
       json?.ok !== true ||
@@ -94,11 +101,19 @@ export async function probeExistingPinhaofanHealth(
     }
     const remoteHash =
       typeof json.dataDirHash === 'string' ? json.dataDirHash : undefined;
+    // v2.1.0：解析在线 SSE 看板客户端数（仅纯计数，兼容老版本无此字段）
+    const remoteSseClients =
+      typeof json.sseClients === 'number' &&
+      Number.isFinite(json.sseClients) &&
+      json.sseClients >= 0
+        ? Math.trunc(json.sseClients)
+        : undefined;
     return {
       url: `http://127.0.0.1:${port}`,
       version: typeof json.version === 'string' ? json.version : undefined,
       dataDirHash: remoteHash,
-      sameDataDir: remoteHash === hashDataDir(dataDir),
+      sameDataDir: dataDir !== undefined && remoteHash === hashDataDir(dataDir),
+      ...(remoteSseClients !== undefined ? { sseClients: remoteSseClients } : {}),
     };
   } catch {
     return undefined;
@@ -289,6 +304,8 @@ export async function startHttpBridge(
           app: APP_ID,
           version: orchestrator.version,
           dataDirHash: hashDataDir(orchestrator.store.dataDir),
+          // v2.1.0：在线看板 SSE 客户端连接数（纯计数，绝不泄露任何本地路径或 Token）
+          sseClients: sseClients.size,
         });
         return;
       }
@@ -396,6 +413,14 @@ export async function startHttpBridge(
           cwd: String(body.cwd ?? process.cwd()),
           profileId: body.profileId as RatioProfileId | undefined,
           hostKind: String(body.hostKind ?? 'web'),
+          // v2.1.0：可选工作流模式与选型理由透传（内置 5 套 / 别名 default / 自定义预设；未传取当前激活预设）
+          ...(typeof body.workflowPresetId === 'string' &&
+          body.workflowPresetId.trim()
+            ? { workflowPresetId: body.workflowPresetId }
+            : {}),
+          ...(typeof body.workflowReason === 'string' && body.workflowReason.trim()
+            ? { workflowReason: body.workflowReason }
+            : {}),
         });
         sendJson(res, 200, { pipeline });
         return;
@@ -1053,12 +1078,38 @@ export async function startHttpBridge(
     if (existing && existing.sameDataDir && allowReuse) {
       orchestrator.events.off('change', onChange);
       const reusedUrl = existing.url;
+      // v2.1.0：复用既有单例时回传探测时刻该实例的在线 SSE 看板客户端快照数（老版本无字段按 0）
+      const reusedSseClients =
+        typeof existing.sseClients === 'number' &&
+        Number.isFinite(existing.sseClients) &&
+        existing.sseClients >= 0
+          ? Math.trunc(existing.sseClients)
+          : 0;
       orchestrator.setHttpUrl(reusedUrl);
+      // v2.1.0：实时查询复用单例上的在线 SSE 客户端数（800ms 超时，探测失败兜底返回 0）
+      const getLiveSseClientCount = async (): Promise<number> => {
+        try {
+          const live = await probeExistingPinhaofanHealth(preferredPort, undefined, 800);
+          if (
+            live &&
+            typeof live.sseClients === 'number' &&
+            Number.isFinite(live.sseClients) &&
+            live.sseClients >= 0
+          ) {
+            return Math.trunc(live.sseClients);
+          }
+          return 0;
+        } catch {
+          return 0;
+        }
+      };
       return {
         url: reusedUrl,
         port: preferredPort,
         token: '',
         getAuthToken: () => '',
+        getActiveSseClientCount: () => reusedSseClients,
+        getLiveSseClientCount,
         reused: true,
         close: async () => {},
       };
@@ -1081,6 +1132,8 @@ export async function startHttpBridge(
     port: addr.port,
     token: authToken,
     getAuthToken: () => authToken,
+    getActiveSseClientCount: () => sseClients.size,
+    getLiveSseClientCount: () => Promise.resolve(sseClients.size),
     async close() {
       orchestrator.events.off('change', onChange);
       for (const res of sseClients) res.end();

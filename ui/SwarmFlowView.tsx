@@ -109,6 +109,8 @@ export interface SwarmFlowViewProps {
   onNodeDoubleClick?: (node: DagNode) => void;
   /** v1.2.0：在失败或已汇报的 agent 节点卡片内触发一键续跑 / 重跑 / 复制到主 Agent（无 report_* 假节点） */
   onRetryNode?: (node: DagNode, mode: DAGRetryMode) => void;
+  /** v2.1.0：工作台 DAG 流程图顶部「工作流编排公示条」（由 App 按流水线 workflow* 字段构造；旧流水线为 null） */
+  workflowPlanStrip?: React.ReactNode;
 }
 
 /** 唯一 6 态规范状态（优先 canonicalStatus，老数据自动归一化） */
@@ -300,6 +302,7 @@ export function SwarmFlowView({
   onSelectNode,
   onNodeDoubleClick,
   onRetryNode,
+  workflowPlanStrip,
 }: SwarmFlowViewProps): React.ReactElement {
   /** v1.3.0：未受控时兜底本地密度（App 会传入受控 density + onDensityChange 并持久化） */
   const [localDensity, setLocalDensity] = useState<DagDensity>('standard');
@@ -1157,6 +1160,8 @@ export function SwarmFlowView({
         expanded || flowExpanded ? 'dag-board-expanded' : ''
       } ${flowExpanded ? 'dag-board-fullscreen' : ''}`}
     >
+      {/* v2.1.0：工作流编排公示条（仅当流水线携带 Workflow 模式时由 App 注入；旧流水线为 null 不占位） */}
+      {workflowPlanStrip}
       {/* 顶部紧凑图例与主/子账单概要条 */}
       {(pipeline ||
         activeDag ||

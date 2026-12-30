@@ -9,21 +9,35 @@ description: 使用 AgentSidecar（agent-sidecar）MCP 工作台按 1%-80% 比�
 
 ## 1. 标准启动流程（省 Token、自动弹出右侧面板）
 
-1. **创建流水线并打开右侧监控台**：
-   `pipeline_create({ title, cwd, profileId, hostKind: "antigravity", conversationId, conversationTitle })`，随后 `workbench_open({ pipelineId, conversationId, conversationTitle })`。
+1. **工作流谱系选型与主动公示（`pipeline_create` 前一次性完成）**：
+   - 按任务规模从 5 套工作流谱系中**自主选型**，并在创建流水线时**主动向用户一句话简短公示**所选谱系与理由：
+
+     | 谱系 ID | 适用场景 | 默认形态 |
+     | --- | --- | --- |
+     | `quick-fix` | 1~2 文件精准小改、单点缺陷修复 | 单路执行 + 轻量验证 |
+     | `standard-dev` | 常规多文件开发 / 缺陷闭环 | 规划 → 编码 → 测试 → 独立只读审核 → 打回修复 |
+     | `parallel-swarm` | 多文件、多子任务可并行拆分 | 拆分并行派发 → 汇总验收 |
+     | `race-compare` | 高不确定、多方案对比择优 | 多路赛马实现 → 独立审核对比择优 |
+     | `audit-only` | 只读审查、风险与测试缺口排查 | 只读审核，不改码 |
+
+   - 公示示例：「本次采用 `standard-dev`：涉及 3 个文件，走规划 → 编码 → 测试 → 只读审核闭环。」
+   - 启用边界：不抢占用户现有的工作流 / Maestro / 全局规则；仅在用户明确要求使用 AgentSidecar，或进入多文件扫描、批量改码、并行独立审核等可委派任务时启用；纯问答、方案讨论、1~2 文件精准小改不启用。
+2. **创建流水线并打开监控台**：
+   `pipeline_create({ title, cwd, profileId, hostKind: "antigravity", conversationId, conversationTitle })`，随后顺手调用一次 `workbench_open({ pipelineId, conversationId, conversationTitle })`。
    - 可选档位 `profileId`：`ratio-1`（1% 极致托管）、`ratio-10`（10% 极致省流，默认）、`ratio-20`（20% 省流稳健）、`ratio-30`（30% 核心把关）、`ratio-60`（60% 强模型主力）、`ratio-80`（80% 高难攻坚）、`mix-cheap-exec-strong-review`（便宜执行 + 贵审核混搭）。
    - 运行中可调用 `pipeline_set_profile({ pipelineId, profileId })` 热切换，返回新档位目标占比与 `plan / implement / repair / test / review` 角色映射。
-2. **派发子 Agent**：
+   - **Codex 智能自动拉起 + SSE 防重**：所有宿主在 `pipeline_create` 后都顺手调用一次 `workbench_open`；Codex 在检测到 0 个看板页面在线（SSE 在线数为 0）时会自动拉起系统默认浏览器打开跟随页（`?host=codex&follow=1`），已有看板页面在线时只绑定 / 刷新当前会话，**不会重复弹窗**。其他无内置侧边栏宿主也可直接打开返回的 Web 链接。
+3. **派发子 Agent**：
    `agent_spawn({ pipelineId, phase, prompt, roleId?, reasoningEffort?, maxSteps?, skills?, mcpHints?, consecutiveFailures?, conversationId, conversationTitle })`。
    - `phase` 可为 `plan | implement | repair | test | review`；**不传 `roleId` 时按当前档位自动选角**，连续失败达到档位阈值时自动升级路由。
    - `reasoningEffort`：`low | medium | high | xhigh`；`skills` 注入 Skill 名称或 `SKILL.md` 路径；`mcpHints` 注入优先使用的 MCP 能力提示。
-3. **过程协同与观测**：
+4. **过程协同与观测**：
    - 补充纠偏：`agent_send_message({ agentId, content, mode: "steer" | "followup" | "interrupt_and_resume" })`；`steer` / `followup` 排队等当前轮结束自动续跑，`interrupt_and_resume` 立刻软中止并按 `sessionId` 续跑。
    - 0-Token 门禁：`pipeline_run_gate({ pipelineId, name, command })`。
    - 0-Token 自治闭环：`pipeline_run_loop({ pipelineId?, title?, cwd?, profileId?, prompt, gateName, gateCommand, maxRepairRounds?, skills?, reasoningEffort?, conversationId, conversationTitle })`；`maxRepairRounds` 默认 2、上限 5；立即返回，后台自动执行实现 → 门禁 → repair → 收口。
    - 查进度只用 `pipeline_digest({ pipelineId?, agentId? })`（高压缩比，`< 500 Token` 设计目标）；**禁止把海量原始日志灌入主上下文**。
    - 浏览 / 回流外部会话：`sessions_list({ source?, limit? })`（`source` 可为 `sidecar / codex / reasonix / antigravity`，旧值 `pinhaofan` 兼容）与 `session_import_digest({ source, sessionId })`。
-4. **标准闭环收尾（防死等）**：
+5. **标准闭环收尾（防死等）**：
    - 每次 `agent_spawn` 或 `pipeline_run_loop` 后，禁止空口说“等待收尾”就结束回合，必须调用 `pipeline_wait({ pipelineId, agentIds?, waitFor?: "all" | "any", timeoutSeconds? })` 等待终态。
    - `timeoutSeconds`：服务端上限 240 秒、默认 90 秒；但 Antigravity 单次 MCP RPC 超时为 180 秒（3 分钟），**强烈建议单次传 90~120 秒**（不要超过 150 秒，避免 RPC 先行超时）。超长任务超时后继续 `pipeline_wait`（或使用 `schedule`），直到收尾或明确需要人工介入。
    - 返回文本包含 `completed / failed / paused / waiting_host / running` 分类 ID 与最新压缩 `digest`；若存在 `waiting_host` 任务（且本地无运行中任务时会立即返回），主 AI 必须**立刻亲自执行**宿主模型任务并调用 `agent_report_host_result` 回写，不要干等。

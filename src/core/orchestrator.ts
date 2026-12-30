@@ -98,6 +98,7 @@ import {
   MAX_CUSTOM_WORKFLOW_PRESETS,
   WORKFLOW_PRESET_VALID_TASK_PATTERNS,
   createDefaultWorkflowPresets,
+  findWorkflowPreset,
   normalizeRetention,
   normalizeRetryPolicy,
   normalizeRuntime,
@@ -2488,6 +2489,10 @@ export class OrchestratorService {
     hostKind?: string;
     conversationId?: string;
     conversationTitle?: string;
+    /** v2.1.0：可选工作流模式 ID（内置 5 套 / 别名 default 等 / 用户自定义预设），缺省取当前激活预设 */
+    workflowPresetId?: string;
+    /** v2.1.0：AI 自主选型理由（持久化并用于向用户公示） */
+    workflowReason?: string;
   }): PipelineRecord {
     const cfg = this.getConfig();
     const runtime = normalizeRuntime(cfg.runtime);
@@ -2503,6 +2508,35 @@ export class OrchestratorService {
     const now = new Date().toISOString();
     const createdAtMs = Date.parse(now);
     const pipelineHostKind = input.hostKind ?? this.defaultHostKind;
+    // v2.1.0：固化本次选用的工作流模式与步骤链（显式传入优先，缺省取当前激活预设；
+    // 内置 5 套 + 兼容别名 default / default-standard / default-race-compare + 用户自定义预设均可解析）
+    const configuredWorkflowPresets = normalizeWorkflowPresets(
+      cfg.workflowPresets,
+    );
+    const workflowLookupPool: WorkflowPreset[] = [...configuredWorkflowPresets];
+    for (const builtin of createDefaultWorkflowPresets()) {
+      if (!workflowLookupPool.some((preset) => preset.id === builtin.id)) {
+        workflowLookupPool.push(builtin);
+      }
+    }
+    const requestedWorkflowId =
+      typeof input.workflowPresetId === 'string' && input.workflowPresetId.trim()
+        ? input.workflowPresetId.trim()
+        : undefined;
+    const activeWorkflowId = resolveActiveWorkflowPresetId(
+      configuredWorkflowPresets,
+      cfg.activeWorkflowPresetId,
+    );
+    const resolvedWorkflowPreset =
+      (requestedWorkflowId
+        ? findWorkflowPreset(workflowLookupPool, requestedWorkflowId)
+        : undefined) ??
+      findWorkflowPreset(workflowLookupPool, activeWorkflowId);
+    const workflowReason =
+      typeof input.workflowReason === 'string' &&
+      input.workflowReason.trim().length > 0
+        ? input.workflowReason.trim()
+        : undefined;
     const resolvedConversationTitle = resolveHostConversationTitle({
       hostKind: pipelineHostKind,
       conversationId: input.conversationId,
@@ -2576,6 +2610,14 @@ export class OrchestratorService {
       agentIds: [],
       gates: [],
       gateHistory: [],
+      ...(resolvedWorkflowPreset
+        ? {
+            workflowPresetId: resolvedWorkflowPreset.id,
+            workflowPresetName: resolvedWorkflowPreset.name,
+            workflowSteps: structuredClone(resolvedWorkflowPreset.steps),
+          }
+        : {}),
+      ...(workflowReason ? { workflowReason } : {}),
       primaryHostMetrics: { inputTokens: 0, outputTokens: 0, steps: 1 },
       schemaVersion: TELEMETRY_SCHEMA_VERSION,
     };
@@ -6846,6 +6888,11 @@ export class OrchestratorService {
 
   private broadcastChange(pipelineId?: string): void {
     this.events.emit('change', { pipelineId, ts: Date.now() });
+  }
+
+  /** v2.1.0：公开广播一次轻量变更事件（供 MCP workbench_open 静默推送切换，在线看板即时刷新，不重复弹窗） */
+  notifyWorkbenchChange(pipelineId?: string): void {
+    this.broadcastChange(pipelineId);
   }
 
   private requirePipeline(id: string): PipelineRecord {

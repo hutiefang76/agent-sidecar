@@ -32,12 +32,15 @@ const CODEX_SERVER_NAMES = [CODEX_SERVER_NAME, LEGACY_CODEX_SERVER_NAME];
 /** 精简 Codex 定向静态协作规则块（<= 18 行，幂等围栏写入，零缓存损耗） */
 export const CODEX_PINHAOFAN_RULES_BLOCK = [
   CODEX_RULES_START,
-  '## AgentSidecar 协作规则（定向静态注入 · 零缓存损耗）',
+  '## AgentSidecar 协作规则（按需启用 · 零缓存损耗）',
   '',
-  '- 职责正交：不抢占当前项目/技能工作流，仅作为可用的下沉执行通道。',
-  '- 多文件扫描、批量改码、单测与独立只读审查优先下沉 AgentSidecar 的 `agent_sidecar` MCP 工具（DeepSeek `reasonix` / `dsh`），严禁在 Codex 内再嵌套调 `codex`。',
-  '- 优先使用 `pipeline_run_gate` / `pipeline_run_loop` 把编译和单测门禁收口在 0-Token 闭环内。',
-  '- 可随时在浏览器打开固定地址 http://127.0.0.1:3777 查看 Swarm 流程图、直聊内部老大与跨端数据分析。',
+  '- 不抢占用户现有的工作流 / Maestro / 全局规则；仅在用户明确要求使用 AgentSidecar，或进入多文件扫描、批量改码、并行独立审核等可委派任务时启用。',
+  '- 纯问答、方案讨论、1~2 文件精准小改不启用。',
+  '- `pipeline_create` 时从 5 套工作流谱系（`quick-fix` / `standard-dev` / `parallel-swarm` / `race-compare` / `audit-only`）自主选型，并主动向用户一句话公示所选谱系与理由。',
+  '- `pipeline_create` 后顺手调用一次 `workbench_open`：Codex 在 0 看板在线时会自动拉起浏览器跟随页，已有页面在线时不重复弹窗。',
+  '- 子 Agent 按当前配置路由到本机已接入的官方 CLI 适配器（如 `reasonix` / `dsh` / `claude` 等，不偏向单一模型）；严禁在 Codex 内再嵌套调 `codex`。',
+  '- 可用 `pipeline_run_gate` / `pipeline_run_loop` 把编译与单测门禁收口在 0-Token 闭环内；`agent_spawn` / `pipeline_run_loop` 后调用 `pipeline_wait` 等终态，遇 `waiting_host` 立即亲自执行并 `agent_report_host_result` 回写。',
+  '- 可随时在浏览器打开固定地址 http://127.0.0.1:3777 查看 DAG、直聊子 Agent 与跨端数据分析。',
   CODEX_RULES_END,
 ].join('\n');
 
@@ -45,7 +48,7 @@ export const CODEX_PINHAOFAN_RULES_BLOCK = [
 export function readAppVersion() {
   const pkg = readJsonSafe(path.join(ROOT_DIR, 'package.json'));
   if (pkg && typeof pkg.version === 'string') return pkg.version;
-  return '2.0.0';
+  return '2.1.0';
 }
 
 /**
@@ -163,7 +166,7 @@ function printUsage() {
   console.log(`用法: agent-sidecar <子命令> [选项]   或   node scripts/install.mjs [子命令] [选项]
 
 推荐使用统一 CLI: agent-sidecar (bin/agent-sidecar.mjs)
-  agent-sidecar install [--auto] [--codex] [--codex-apply] [--codex-rules-apply] [--claude] [--dsh]
+  agent-sidecar install [--auto] [--no-rules | --mcp-only] [--codex] [--codex-apply] [--codex-rules-apply] [--claude] [--dsh]
   agent-sidecar doctor
   agent-sidecar open [--codex]
   agent-sidecar serve [server 参数...]
@@ -180,6 +183,8 @@ function printUsage() {
   --codex-update        自动备份并原子更新/迁移已存在的 Codex MCP 配置段
   --codex-rules         预览 Codex 定向静态协作规则块（写入 $CODEX_HOME/AGENTS.md 的围栏，不写盘）
   --codex-rules-apply   自动备份并原子写入/更新 AGENTS.md 中的协作规则围栏块（保留其他规则）
+  --no-rules            与 --auto / --codex-apply 组合时跳过协作规则写入，不改写用户全局 AGENTS.md
+  --mcp-only            等价于 --auto --no-rules：只安装插件与 MCP 接入，保留用户现有工作流 / Maestro 等规则
   --data-dir <dir>      指定共享数据目录（默认检测 ~/.gemini/antigravity/plugin_data/agent-sidecar）
   --plugin-dir <dir>    指定插件安装目录（默认 ~/.gemini/config/plugins/agent-sidecar）
   -h, --help            显示帮助
@@ -198,6 +203,7 @@ function parseArgs(argv) {
     codexUpdate: false,
     codexRules: false,
     codexRulesApply: false,
+    noRules: false,
     dataDir: undefined,
     pluginDir: defaultPluginDir(),
     help: false,
@@ -237,6 +243,8 @@ function parseArgs(argv) {
     } else if (arg === '--codex-rules-apply') {
       options.codexRules = true;
       options.codexRulesApply = true;
+    } else if (arg === '--no-rules' || arg === '--mcp-only') {
+      options.noRules = true;
     } else if (arg === '--data-dir') {
       const value = argv[i + 1] ?? '';
       if (!value) {
@@ -531,6 +539,115 @@ export function installPluginFiles({ pluginDir = defaultPluginDir(), rootDir = R
   };
 }
 
+/**
+ * 非 Windows 平台安装收尾（macOS / Linux）：
+ * - 自动为 bin/agent-sidecar.mjs 补可执行权限（chmod 755）；
+ * - 尝试在 ~/.local/bin/agent-sidecar 创建指向 bin/agent-sidecar.mjs 的符号链接。
+ * 任何一步失败都不阻断安装，仅返回状态供调用方打印清晰的路径提示。
+ */
+export function ensurePosixCliLink(rootDir = ROOT_DIR) {
+  const linkPath = path.join(os.homedir(), '.local', 'bin', 'agent-sidecar');
+  const linkTarget = path.join(rootDir, 'bin', 'agent-sidecar.mjs');
+  const result = {
+    skipped: process.platform === 'win32',
+    chmodOk: false,
+    linkPath,
+    linkTarget,
+    linkOk: false,
+    linkAction: 'none',
+    inPath: false,
+    reason: undefined,
+  };
+  if (result.skipped) return result;
+
+  try {
+    if (existsFile(linkTarget)) {
+      fs.chmodSync(linkTarget, 0o755);
+      result.chmodOk = true;
+    }
+  } catch {
+    // 权限位补设失败不阻断安装
+  }
+
+  try {
+    const linkDir = path.dirname(linkPath);
+    fs.mkdirSync(linkDir, { recursive: true });
+    let existing;
+    try {
+      existing = fs.lstatSync(linkPath);
+    } catch {
+      existing = undefined;
+    }
+    if (existing && !existing.isSymbolicLink()) {
+      result.linkAction = 'occupied';
+      return result;
+    }
+    if (existing) {
+      let currentTarget = '';
+      try {
+        currentTarget = fs.readlinkSync(linkPath);
+      } catch {
+        currentTarget = '';
+      }
+      const resolvedCurrent = currentTarget ? path.resolve(linkDir, currentTarget) : '';
+      if (resolvedCurrent && resolvedCurrent === path.resolve(linkTarget)) {
+        result.linkOk = true;
+        result.linkAction = 'unchanged';
+      } else {
+        fs.unlinkSync(linkPath);
+        fs.symlinkSync(linkTarget, linkPath, 'file');
+        result.linkOk = true;
+        result.linkAction = 'updated';
+      }
+    } else {
+      fs.symlinkSync(linkTarget, linkPath, 'file');
+      result.linkOk = true;
+      result.linkAction = 'created';
+    }
+  } catch (error) {
+    if (result.linkAction === 'none') result.linkAction = 'failed';
+    result.reason = error instanceof Error ? error.message : String(error);
+    return result;
+  }
+
+  try {
+    const linkDirResolved = path.resolve(path.dirname(linkPath));
+    const pathDirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
+    result.inPath = pathDirs.some((dir) => path.resolve(dir) === linkDirResolved);
+  } catch {
+    result.inPath = false;
+  }
+  return result;
+}
+
+/** 打印 ensurePosixCliLink 的结果（失败不阻断，只给清晰提示） */
+export function printPosixCliLinkResult(result) {
+  if (!result || result.skipped) return;
+  if (result.chmodOk) {
+    console.log('[OK] 已为 bin/agent-sidecar.mjs 添加可执行权限（chmod 755）');
+  }
+  if (result.linkOk) {
+    if (result.linkAction === 'unchanged') {
+      console.log(`[OK] 命令软链已就绪: ${result.linkPath}`);
+    } else {
+      console.log(`[OK] 已创建命令软链: ${result.linkPath} -> ${result.linkTarget}`);
+    }
+    if (!result.inPath) {
+      console.log(
+        '     提示: ~/.local/bin 不在当前 PATH，可执行 export PATH="$HOME/.local/bin:$PATH"；或直接运行 node bin/agent-sidecar.mjs ...',
+      );
+    }
+  } else if (result.linkAction === 'occupied') {
+    console.log(
+      `[WARN] ${result.linkPath} 已被其他文件占用，未覆盖；可直接运行 node bin/agent-sidecar.mjs ...`,
+    );
+  } else {
+    console.log(
+      `[WARN] 未能创建命令软链 ${result.linkPath}（${result.reason ?? '未知原因'}），不影响安装；可直接运行 node bin/agent-sidecar.mjs ...`,
+    );
+  }
+}
+
 function runCheck(options, serverBundle, uiBundle, hookBundle) {
   const nodeMajor = Number(process.versions.node.split('.')[0]);
   const nodeOk = Number.isFinite(nodeMajor) && nodeMajor >= MIN_NODE_MAJOR;
@@ -816,6 +933,12 @@ function runCodex(options, serverBundle) {
 
 /** 预览或安全写入 Codex 定向静态协作规则（$CODEX_HOME/AGENTS.md 围栏块） */
 function runCodexRules(options) {
+  if (options.noRules) {
+    console.log(
+      '已指定 --no-rules / --mcp-only：跳过写入 Codex AGENTS.md 协作规则（不改写全局规则，保留你现有的工作流 / Maestro 等规则）。',
+    );
+    return;
+  }
   const agentsPath = defaultCodexAgentsPath();
   let existing = '';
   if (existsFile(agentsPath)) {
@@ -1018,6 +1141,7 @@ function runInstall(options, serverBundle, uiBundle, hookBundle) {
   console.log(`   - MCP Server 入口: ${installed.serverEntry}`);
   console.log(`   - 原生 Hook 执行器: ${installed.hookEntry}`);
   console.log(`   - 原生 hooks.json: ${installed.hooksConfigEntry}`);
+  printPosixCliLinkResult(ensurePosixCliLink(ROOT_DIR));
   const legacyPlugin = legacyPluginDir();
   if (
     isExistingDir(legacyPlugin) &&

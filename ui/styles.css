@@ -6369,6 +6369,223 @@ select:focus-visible,
   --dag-success: var(--accent-success);
 }
 
+/* ==========================================================================
+   v2.1.0 工作流编排公示条（Workflow Plan Strip）
+   DAG 流程图顶部单行公示：模式徽标 + 紧凑计划步骤链（状态高亮）+ AI 选型理由
+   ========================================================================== */
+.wf-plan-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--accent-info) 5%, var(--bg-secondary));
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.wf-plan-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  max-width: 100%;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent-info) 38%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-info) 12%, var(--bg-primary));
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.wf-plan-badge-icon {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  line-height: 1;
+}
+
+.wf-plan-badge-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wf-plan-tone-solo .wf-plan-badge {
+  border-color: color-mix(in srgb, var(--accent-warning) 45%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-warning) 12%, var(--bg-primary));
+}
+
+.wf-plan-tone-standard .wf-plan-badge {
+  border-color: color-mix(in srgb, var(--accent-info) 42%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-info) 12%, var(--bg-primary));
+}
+
+.wf-plan-tone-parallel .wf-plan-badge {
+  border-color: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--accent-info) 55%, var(--accent-success)) 45%,
+    var(--border-subtle)
+  );
+  background: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--accent-info) 55%, var(--accent-success)) 12%,
+    var(--bg-primary)
+  );
+}
+
+.wf-plan-tone-race .wf-plan-badge {
+  border-color: color-mix(in srgb, var(--accent-success) 45%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-success) 12%, var(--bg-primary));
+}
+
+.wf-plan-tone-audit .wf-plan-badge {
+  border-color: color-mix(in srgb, var(--accent-info) 55%, var(--border-primary));
+  background: color-mix(in srgb, var(--accent-info) 16%, var(--bg-primary));
+}
+
+.wf-plan-tone-custom .wf-plan-badge {
+  border-color: var(--border-subtle);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+}
+
+.wf-plan-steps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wf-plan-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 4px;
+  border-radius: 6px;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.wf-plan-arrow {
+  margin-right: 3px;
+  font-size: 10px;
+  opacity: 0.55;
+}
+
+.wf-plan-step-num {
+  font-size: 10px;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+
+.wf-plan-step-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  opacity: 0.45;
+}
+
+.wf-plan-step-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wf-plan-step-completed {
+  color: var(--text-primary);
+}
+
+.wf-plan-step-completed .wf-plan-step-dot {
+  background: var(--accent-success);
+  opacity: 1;
+}
+
+.wf-plan-step-running {
+  color: var(--text-primary);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--accent-info) 10%, transparent);
+}
+
+.wf-plan-step-running .wf-plan-step-dot {
+  background: var(--accent-info);
+  opacity: 1;
+  animation: pulse-dot 1.3s ease-in-out infinite;
+}
+
+.wf-plan-step-failed {
+  color: var(--accent-danger);
+}
+
+.wf-plan-step-failed .wf-plan-step-dot {
+  background: var(--accent-danger);
+  opacity: 1;
+}
+
+.wf-plan-progress {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.wf-plan-reason {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.wf-plan-reason-icon {
+  flex: 0 0 auto;
+}
+
+.wf-plan-reason-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 窄屏（笔记本窄栏 / 手机）自动换行不溢出，理由文本完整折行显示 */
+@media (max-width: 720px) {
+  .wf-plan-strip {
+    padding: 5px 8px;
+  }
+
+  .wf-plan-reason {
+    flex-basis: 100%;
+  }
+
+  .wf-plan-reason-text {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 .dag-topbar {
   display: flex;
   align-items: flex-start;

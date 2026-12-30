@@ -349,8 +349,24 @@ export const MAX_AUTO_RETRIES_LIMIT = 5;
 /** 非内置（个人自定义）流程预设最大保存套数 */
 export const MAX_CUSTOM_WORKFLOW_PRESETS = 5;
 
-/** 默认生效流程预设 ID */
-export const DEFAULT_ACTIVE_WORKFLOW_PRESET_ID = 'default-standard';
+/** 默认生效流程预设 ID（v2.1.0：标准研发闭环 standard-dev；老配置的 default-standard 走别名兼容） */
+export const DEFAULT_ACTIVE_WORKFLOW_PRESET_ID = 'standard-dev';
+
+/** v2.1.0：内置 5 套标准化可选工作流模式 ID（固定展示顺序，供 AI 启动时自主选型） */
+export const BUILTIN_WORKFLOW_PRESET_IDS: readonly string[] = [
+  'quick-fix',
+  'standard-dev',
+  'parallel-swarm',
+  'race-compare',
+  'audit-only',
+] as const;
+
+/** v2.1.0：流程预设兼容别名（旧内置 ID / 对外常用别名 → 标准 5 套 ID） */
+export const WORKFLOW_PRESET_ALIASES: Readonly<Record<string, string>> = {
+  default: 'standard-dev',
+  'default-standard': 'standard-dev',
+  'default-race-compare': 'race-compare',
+};
 
 /** 流程预设合法阶段（与 PipelinePhase 同口径） */
 export const WORKFLOW_PRESET_VALID_PHASES: readonly AgentPhase[] = [
@@ -370,12 +386,12 @@ export const WORKFLOW_PRESET_VALID_TASK_PATTERNS: readonly TaskPattern[] = [
   'rework',
 ] as const;
 
-/** 内置精选流程预设模板（2 套） */
+/** 内置精选流程预设模板（v2.1.0：升级为 5 套标准化可选工作流谱系） */
 export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
   {
-    id: 'default-standard',
+    id: 'standard-dev',
     name: '标准研发闭环（默认）',
-    description: '规划 → 编码 → 测试 → 独立只读审核 → 打回修复的完整闭环',
+    description: '规划 → 编码 → 测试 → 独立只读审核 → 打回修复；适用：常规功能开发',
     builtin: true,
     steps: [
       { id: 'plan', phase: 'plan', label: '规划扫描', taskPattern: 'assign' },
@@ -386,15 +402,54 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
     ],
   },
   {
-    id: 'default-race-compare',
-    name: '赛马并行择优',
-    description: '多路并行赛马实现，独立审核对比择优，最终验收收口',
+    id: 'quick-fix',
+    name: '极速单兵',
+    description: '实现(implement/assign) → 0-Token 门禁；适用：单文件小修、简单 Bug、文档改动',
     builtin: true,
     steps: [
-      { id: 'plan', phase: 'plan', label: '需求拆解', taskPattern: 'assign' },
-      { id: 'implement', phase: 'implement', label: '双路赛马实现', taskPattern: 'race' },
-      { id: 'review', phase: 'review', label: '对比审核择优', taskPattern: 'review' },
-      { id: 'test', phase: 'test', label: '最终验收', taskPattern: 'handoff' },
+      { id: 'implement', phase: 'implement', label: '极速单兵实现', taskPattern: 'assign' },
+    ],
+  },
+  {
+    id: 'parallel-swarm',
+    name: '并行分工攻坚',
+    description:
+      '架构拆解 → 多路零重叠并行实现 → 集成测试与门禁 → 独立只读审核 → 打回修复；适用：跨前后端/多模块中大型迭代',
+    builtin: true,
+    steps: [
+      { id: 'plan', phase: 'plan', label: '架构拆解', taskPattern: 'assign' },
+      {
+        id: 'implement',
+        phase: 'implement',
+        label: '多路零重叠并行实现',
+        taskPattern: 'assign',
+      },
+      { id: 'test', phase: 'test', label: '集成测试与门禁', taskPattern: 'handoff' },
+      { id: 'review', phase: 'review', label: '独立只读审核', taskPattern: 'review' },
+      { id: 'repair', phase: 'repair', label: '打回修复', taskPattern: 'rework' },
+    ],
+  },
+  {
+    id: 'race-compare',
+    name: '赛马优选',
+    description:
+      '双路并行赛马实现 → 门禁对比 → 独立审核择优合入；适用：疑难 Bug、关键算法/架构/UI 方案比选',
+    builtin: true,
+    steps: [
+      { id: 'implement', phase: 'implement', label: '双路并行赛马实现', taskPattern: 'race' },
+      { id: 'test', phase: 'test', label: '门禁对比', taskPattern: 'handoff' },
+      { id: 'review', phase: 'review', label: '独立审核择优合入', taskPattern: 'review' },
+    ],
+  },
+  {
+    id: 'audit-only',
+    name: '只读深度调研/审计',
+    description:
+      '多路只读并行扫描 → 独立复核汇总；适用：代码审计、安全排查、故障根因定位，0 文件修改',
+    builtin: true,
+    steps: [
+      { id: 'plan', phase: 'plan', label: '多路只读并行扫描', taskPattern: 'assign' },
+      { id: 'review', phase: 'review', label: '独立复核汇总', taskPattern: 'review' },
     ],
   },
 ];
@@ -456,17 +511,77 @@ export function normalizeWorkflowPresets(input?: unknown): WorkflowPreset[] {
   return out.length > 0 ? out : createDefaultWorkflowPresets();
 }
 
-/** 解析生效流程预设 ID：候选不存在时自动回退第一套预设 ID */
+/** 解析生效流程预设 ID：候选（含兼容别名）不存在时自动回退第一套预设 ID */
 export function resolveActiveWorkflowPresetId(
   presets: WorkflowPreset[],
   candidate?: string,
 ): string {
   const list = presets.length > 0 ? presets : createDefaultWorkflowPresets();
-  if (typeof candidate === 'string' && candidate.trim()) {
-    const hit = list.find((preset) => preset.id === candidate.trim());
-    if (hit) return hit.id;
-  }
+  const hit = findWorkflowPreset(list, candidate);
+  if (hit) return hit.id;
   return list[0].id;
+}
+
+/** v2.1.0：按 ID 或兼容别名查找流程预设（仅在传入预设列表中解析，绝不返回列表之外的 ID） */
+export function findWorkflowPreset(
+  presets: readonly WorkflowPreset[] | undefined,
+  candidate?: string,
+): WorkflowPreset | undefined {
+  const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+  if (!trimmed) return undefined;
+  const list = Array.isArray(presets) && presets.length > 0 ? presets : createDefaultWorkflowPresets();
+  const direct = list.find((preset) => preset.id === trimmed);
+  if (direct) return direct;
+  const aliasId = WORKFLOW_PRESET_ALIASES[trimmed.toLowerCase()];
+  if (!aliasId) return undefined;
+  return list.find((preset) => preset.id === aliasId);
+}
+
+/** v2.1.0：将流程预设步骤链渲染为紧凑可读文本（忽略 enabled === false 的禁用步骤） */
+export function formatWorkflowPresetStepsChain(
+  steps: readonly WorkflowPresetStep[] | undefined,
+): string {
+  if (!Array.isArray(steps)) return '';
+  return steps
+    .filter((step) => Boolean(step) && step.enabled !== false)
+    .map((step, index) => {
+      const pattern = step.taskPattern ? `/${step.taskPattern}` : '';
+      return `${index + 1}. ${step.label}(${step.phase}${pattern})`;
+    })
+    .join(' → ');
+}
+
+function formatWorkflowPresetCatalogLine(preset: WorkflowPreset): string {
+  const chain = formatWorkflowPresetStepsChain(preset.steps) || '（无启用步骤）';
+  const description = preset.description?.trim();
+  return `- ${preset.id}（${preset.name}）：${chain}${description ? `｜${description}` : ''}`;
+}
+
+/** v2.1.0：构造内置 5 套工作流模式清单（附用户自定义预设），供 AI 启动时自主选型与向用户公示 */
+export function formatWorkflowPresetCatalog(
+  presets?: readonly WorkflowPreset[],
+): string {
+  const list =
+    Array.isArray(presets) && presets.length > 0
+      ? presets
+      : createDefaultWorkflowPresets();
+  const usable = list.filter(
+    (preset) => Boolean(preset) && Boolean(preset.id) && Array.isArray(preset.steps),
+  );
+  const lines: string[] = [];
+  const seen = new Set<string>();
+  for (const id of BUILTIN_WORKFLOW_PRESET_IDS) {
+    const preset = usable.find((item) => item.id === id);
+    if (!preset || seen.has(preset.id)) continue;
+    seen.add(preset.id);
+    lines.push(formatWorkflowPresetCatalogLine(preset));
+  }
+  for (const preset of usable) {
+    if (seen.has(preset.id)) continue;
+    seen.add(preset.id);
+    lines.push(formatWorkflowPresetCatalogLine(preset));
+  }
+  return lines.join('\n');
 }
 
 /** 归一化节点级自动容错策略：缺省回退默认值，maxAutoRetries 约束在 0~5 */

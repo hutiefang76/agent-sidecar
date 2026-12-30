@@ -121,6 +121,93 @@
   white-space: nowrap;
 }
 
+.wp-slot-icon {
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+/* v2.1.0：内置工作流谱系速览（5 套内置预设 + 适用场景） */
+.wp-lineage {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  min-width: 0;
+}
+
+.wp-lineage-title {
+  flex-shrink: 0;
+  padding-top: 2px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.wp-lineage-list {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  gap: 5px;
+  min-width: 0;
+}
+
+.wp-lineage-chip {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.wp-lineage-chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent-info) 45%, var(--border-primary));
+  background: var(--bg-hover);
+}
+
+.wp-lineage-chip.selected {
+  border-color: color-mix(in srgb, var(--accent-info) 60%, var(--border-primary));
+  background: color-mix(in srgb, var(--accent-info) 10%, var(--bg-primary));
+}
+
+.wp-lineage-chip.active {
+  border-color: color-mix(in srgb, var(--accent-success) 55%, var(--border-primary));
+}
+
+.wp-lineage-icon {
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.wp-lineage-name {
+  flex-shrink: 0;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.wp-lineage-desc {
+  min-width: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
 .wp-slot-tag {
   flex-shrink: 0;
   padding: 0 5px;

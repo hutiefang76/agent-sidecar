@@ -9,29 +9,60 @@
 
 ## 给 AI 的零权限执行约束（先读）
 
+- 优先按本文「⚡ 5 秒极速安装」的确定性 2 步执行（下载预编译包 → 解压 → `node bin/agent-sidecar.mjs install --auto` → `doctor`）；**不要读源码，不要运行 `npm install` / `npm ci` / `npm run build`**（预编译包已内置全部构建产物，0 依赖、0 编译）。
 - 只运行本文列出的命令；不要提权、不要使用管理员终端、不要改动系统级目录、不要删除仓库文件。
 - 不要编辑 Antigravity 的 `config.json`；插件通过用户目录下的插件清单自动发现。
 - 任何配置写入前都会自动备份为 `*.bak-<时间戳>-<随机串>`，再以同目录临时文件 + rename 原子写入；已存在同名段时幂等跳过。
+- 不想改写用户全局 `AGENTS.md`（如已有 Maestro 等协作规则）时，安装时加 `--no-rules` 或直接使用 `--mcp-only`（等价于 `--auto --no-rules`）。
 - 若任意一步失败，保留完整错误输出并停止，不要猜测绕过。
 
-## 30 秒命令行安装（推荐）
+## ⚡ 5 秒极速安装（推荐，无需 `npm install` / 无需编译）
+
+预编译包 `agent-sidecar-prebuilt.tar.gz` 只包含运行所需的最小文件集（`bin/agent-sidecar.mjs`、`dist/server.mjs`、`dist/index.html`、`dist/hook.mjs`、`scripts/install.mjs`、`plugin/`、`package.json`、`README.md`、`INSTALL.md`、`LICENSE`），**不包含 `node_modules/`、`src/`、`ui/`、`tests/`、`.workflow/`**：`dist/server.mjs` 与 `dist/hook.mjs` 已单文件打包，`dist/index.html` 已单文件内联，解压即可运行。
+
+### 确定性 2 步命令（macOS / Linux）
 
 ```bash
-# 1) 安装 Antigravity 插件到用户目录；--auto 同时自动接入已检测到的 Codex / Claude Code 等宿主
-npx agent-sidecar install --auto
+# 1) 下载并解压预编译包
+curl -fsSL -o agent-sidecar-prebuilt.tar.gz \
+  https://github.com/hutiefang76/agent-sidecar/releases/latest/download/agent-sidecar-prebuilt.tar.gz
+mkdir -p agent-sidecar && tar -xzf agent-sidecar-prebuilt.tar.gz -C agent-sidecar
+cd agent-sidecar
 
-# 2) 全面体检
-npx agent-sidecar doctor
+# 2) 安装 + 全面体检
+node bin/agent-sidecar.mjs install --auto
+node bin/agent-sidecar.mjs doctor
 
-# 3) 拉起（或复用）固定端口 Web 工作台并在默认浏览器打开 http://127.0.0.1:3777
-npx agent-sidecar open
+# 想保留你现有的全局 AGENTS.md（如 Maestro 等协作规则）时：
+node bin/agent-sidecar.mjs install --auto --no-rules   # 或：node bin/agent-sidecar.mjs install --mcp-only
 ```
 
-从源码仓库安装（Windows PowerShell / CMD、macOS、Linux 通用）：
+### Windows（PowerShell）
+
+```powershell
+curl.exe -fsSL -o agent-sidecar-prebuilt.tar.gz https://github.com/hutiefang76/agent-sidecar/releases/latest/download/agent-sidecar-prebuilt.tar.gz
+mkdir agent-sidecar | Out-Null
+tar -xzf agent-sidecar-prebuilt.tar.gz -C agent-sidecar
+cd agent-sidecar
+node bin/agent-sidecar.mjs install --auto
+node bin/agent-sidecar.mjs doctor
+```
+
+> - **无需 `npm ci`、无需 `npm run build`**：解压后直接运行 `node bin/agent-sidecar.mjs ...`。
+> - macOS / Linux 安装时会自动为 `bin/agent-sidecar.mjs` 补可执行权限（`chmod 755`），并尝试在 `~/.local/bin/agent-sidecar` 创建指向它的符号链接（失败不阻断安装，会清晰打印路径提示；若 `~/.local/bin` 不在 PATH，执行 `export PATH="$HOME/.local/bin:$PATH"`）。
+> - 安装完成后可选 `node bin/agent-sidecar.mjs open` 拉起（或复用）固定端口 Web 工作台 http://127.0.0.1:3777。
+
+### 其他安装方式（可选）
 
 ```bash
+# 通过 npm 全局安装
+npx agent-sidecar install --auto
+npx agent-sidecar doctor
+npx agent-sidecar open
+
+# 从源码仓库安装（开发者，Windows PowerShell / CMD、macOS、Linux 通用）
 node -v              # 必须 >= v20
-npm install
+npm ci
 npm run build        # 生成 dist/server.mjs、dist/index.html、dist/hook.mjs
 node bin/agent-sidecar.mjs install --auto
 node bin/agent-sidecar.mjs doctor
@@ -44,7 +75,9 @@ node bin/agent-sidecar.mjs doctor
 | 选项 | 作用 |
 | --- | --- |
 | （无选项） | 安装 Antigravity 插件到 `~/.gemini/config/plugins/agent-sidecar/` |
-| `--auto` | 安装插件，并自动探测本机宿主；对已检测到的 Codex / Claude Code 自动备份并安全写入配置，同时打印 DeepSeek Harness / Reasonix 接入片段 |
+| `--auto` | 安装插件，并自动探测本机宿主；对已检测到的 Codex / Claude Code 自动备份并安全写入配置、写入 Codex 精简协作规则围栏块，同时打印 DeepSeek Harness / Reasonix 接入片段 |
+| `--no-rules` | 与 `--auto` / `--codex-apply` 组合时跳过协作规则写入，不改写用户全局 `AGENTS.md`（保留现有工作流 / Maestro 等规则） |
+| `--mcp-only` | 等价于 `--auto --no-rules`：只安装插件与 MCP 接入，不改写 `AGENTS.md` |
 | `--codex` | 仅预览将写入 Codex 的 `[mcp_servers.agent_sidecar]` 与规则块（不写任何文件） |
 | `--codex-apply` | 自动备份并原子写入 Codex `config.toml`（若只有旧版 `[mcp_servers.agent_pinhaofan]` 段则自动迁移） |
 | `--codex-rules-apply` | 自动备份并原子写入 `$CODEX_HOME/AGENTS.md` 的精简协作规则围栏块（保留其他规则） |
@@ -98,6 +131,13 @@ http://127.0.0.1:3777/?host=codex&follow=1
 
 或直接运行 `npx agent-sidecar open --codex`。
 
+#### Codex 智能自动拉起看板（SSE 在线防重）
+
+- `pipeline_create` 后，所有宿主都会顺手调用一次 `workbench_open(conversationId)` 绑定当前会话看板；
+- Codex 在检测到 0 个看板页面在线（SSE 在线数为 0）时，会自动用系统默认浏览器拉起跟随页 `http://127.0.0.1:3777/?host=codex&follow=1`；
+- 已有看板页面在线（SSE 有活跃连接）时只刷新 / 绑定当前会话，**不重复弹窗**；
+- 如不想让主 AI 改写 `$CODEX_HOME/AGENTS.md`，安装时使用 `--no-rules` 或 `--mcp-only`（保留你已有的 Maestro 等协作规则）。
+
 ### 3. Claude Code
 
 ```bash
@@ -143,6 +183,33 @@ agent-sidecar --version
 - `open` 在服务未运行时以后台方式拉起 `--http-only --port=<port> --data-dir=<共享数据目录>`，等待健康检查通过后用默认浏览器打开（Windows `cmd /c start ""`、macOS `open`、Linux `xdg-open`，不使用 `shell: true`）。
 - 兼容旧参数：`agent-sidecar --check`、`agent-sidecar web`、`agent-sidecar --codex-apply`、`agent-sidecar --codex-rules-apply` 等会自动转发给 `scripts/install.mjs`。
 
+## 5 套可选工作流谱系与启动公示
+
+`pipeline_create` 时主 AI 会按任务规模从 5 套工作流谱系中自主选型，并主动向用户一句话简短公示所选谱系与理由：
+
+| 谱系 ID | 适用场景 | 默认形态 |
+| --- | --- | --- |
+| `quick-fix` | 1~2 文件精准小改、单点缺陷修复 | 单路执行 + 轻量验证 |
+| `standard-dev` | 常规多文件开发 / 缺陷闭环 | 规划 → 编码 → 测试 → 独立只读审核 → 打回修复 |
+| `parallel-swarm` | 多文件、多子任务可并行拆分 | 拆分并行派发 → 汇总验收 |
+| `race-compare` | 高不确定、多方案对比择优 | 多路赛马实现 → 独立审核对比择优 |
+| `audit-only` | 只读审查、风险与测试缺口排查 | 只读审核，不改码 |
+
+- 不抢占用户现有的工作流 / Maestro / 全局规则；仅在用户要求使用 AgentSidecar，或进入多文件扫描 / 批量改码 / 并行审核等可委派任务时启用；纯问答、方案讨论、1~2 文件精准小改不启用。
+- 启动时必须向用户一句话公示所选谱系与理由（例如：「本次采用 `standard-dev`：涉及 3 个文件，走规划 → 编码 → 测试 → 只读审核闭环」）。
+- 子 Agent 按当前配置路由到本机已接入的官方 CLI 适配器（`reasonix` / `dsh` / `claude` 等），不偏向单一模型。
+
+## 预编译包打包（维护者）
+
+```bash
+npm run build            # 生成 dist/server.mjs、dist/index.html、dist/hook.mjs
+npm run pack:prebuilt    # 等价于 node scripts/pack-prebuilt.mjs
+```
+
+- 打包前会校验 `dist/server.mjs`、`dist/index.html`、`dist/hook.mjs` 已构建就绪；
+- 使用系统 `tar` 命令（`shell: false`，Windows 10+ / macOS / Linux 通用），把白名单最小文件集打成 `release/agent-sidecar-v<version>-prebuilt.tar.gz`；
+- 归档**不包含** `node_modules/`、`src/`、`ui/`、`tests/`、`.workflow/`；`release/` 已在 `.gitignore` 中忽略。
+
 ## 传统脚本入口（兼容）
 
 ```bash
@@ -153,6 +220,7 @@ node scripts/install.mjs --codex-apply   # 备份并写入 Codex 配置
 node scripts/install.mjs --codex-update  # 更新 / 迁移已存在的 Codex 配置段
 node scripts/install.mjs --codex-rules   # 预览 Codex 协作规则块
 node scripts/install.mjs --codex-rules-apply
+node scripts/install.mjs --codex-rules-apply --no-rules   # 跳过规则写入（不改写全局 AGENTS.md）
 node scripts/install.mjs web [--port 3777] [--data-dir <dir>]   # 固定端口单例 Web 工作台
 ```
 
@@ -221,7 +289,7 @@ Remove-Item -Recurse -Force "$HOME\.gemini\config\plugins\agent-sidecar"
 | 现象 | 处理 |
 | --- | --- |
 | `Node.js 版本过低` | 安装或切换 Node.js >= 20 后重试 |
-| `缺少构建产物` | 源码仓库先运行 `npm install && npm run build`，或直接 `npm run install:all`；npm 包请确认包含 `dist/` |
+| `缺少构建产物` | 源码仓库先运行 `npm ci && npm run build`，或直接使用预编译包（无需编译）、`npm run install:all`；npm 包请确认包含 `dist/` |
 | `--plugin-dir 需要指定目录` | 补齐参数值，例如 `--plugin-dir "$HOME/.gemini/config/plugins/agent-sidecar"` |
 | Codex 预览后想放弃 | 不要运行 `--codex-apply` 即可，`--codex` 不修改任何文件 |
 | Codex 已存在旧版配置段 | 运行 `npx agent-sidecar install --codex-apply`（或 `node scripts/install.mjs --codex-update`）自动备份并迁移为 `[mcp_servers.agent_sidecar]` |
@@ -233,3 +301,6 @@ Remove-Item -Recurse -Force "$HOME\.gemini\config\plugins\agent-sidecar"
 | 顶栏出现「发现新版 vX.Y.Z · 点此刷新」 | 由你手动点击才切换新版（避免冲丢正在写的草稿）；Web 模式点击刷新页面，MCP 面板模式关闭并重开面板即可 |
 | Codex 门禁率偏低 | 运行 `npx agent-sidecar install --codex-rules-apply` 同步定向静态协作规则（仅写入围栏块，保留原 AGENTS.md） |
 | Web 端口 3777 被其他程序占用 | 服务自动降级随机端口并在启动日志打印实际地址，不会阻塞 MCP；可释放 3777 后重新 `npx agent-sidecar open` |
+| 下载预编译包后 AI 仍想运行 `npm install` / `npm run build` | 不需要：预编译包内 `dist/server.mjs`、`dist/hook.mjs` 已单文件打包，`dist/index.html` 已单文件内联；直接 `node bin/agent-sidecar.mjs install --auto` 即可 |
+| 想保留现有全局 `AGENTS.md`（如 Maestro 等协作规则） | 使用 `node bin/agent-sidecar.mjs install --auto --no-rules` 或 `node bin/agent-sidecar.mjs install --mcp-only`（等价于 `--auto --no-rules`） |
+| macOS / Linux 提示 `agent-sidecar: command not found` | 安装时已尝试创建 `~/.local/bin/agent-sidecar` 软链；若 `~/.local/bin` 不在 PATH，执行 `export PATH="$HOME/.local/bin:$PATH"`，或直接使用 `node bin/agent-sidecar.mjs ...` |

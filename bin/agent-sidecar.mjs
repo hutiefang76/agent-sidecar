@@ -24,12 +24,14 @@ import {
   defaultCodexAgentsPath,
   defaultCodexConfigPath,
   defaultPluginDir,
+  ensurePosixCliLink,
   existsFile,
   findCodexServerSectionText,
   hasCodexServerSection,
   installPluginFiles,
   isExistingDir,
   legacyPluginDir,
+  printPosixCliLinkResult,
   probeWebHealth,
   readAppVersion,
   readPluginVersion,
@@ -178,6 +180,8 @@ function parseFlags(argv) {
     codexRulesApply: false,
     claude: false,
     dsh: false,
+    noRules: false,
+    mcpOnly: false,
     help: false,
     port: undefined,
     pluginDir: undefined,
@@ -207,6 +211,13 @@ function parseFlags(argv) {
     else if (arg === '--codex-rules-apply') flags.codexRulesApply = true;
     else if (arg === '--claude') flags.claude = true;
     else if (arg === '--dsh') flags.dsh = true;
+    else if (arg === '--no-rules') flags.noRules = true;
+    else if (arg === '--mcp-only') {
+      // 等价于 --auto --no-rules：只安装插件与 MCP 接入，不改写用户全局 AGENTS.md
+      flags.mcpOnly = true;
+      flags.noRules = true;
+      flags.auto = true;
+    }
     else if (arg === '--help' || arg === '-h') flags.help = true;
     else if (arg === '--port') {
       flags.port = parsePort('--port', requireValue('--port', i));
@@ -256,7 +267,7 @@ function printHelp() {
   console.log(`${APP_DISPLAY_NAME}（${APP_NAME}）v${readAppVersion()} — 原生 AI App 的多模型 CLI 子 Agent 委派与可观测工作台
 
 用法:
-  agent-sidecar install [--auto] [--codex] [--codex-apply] [--codex-rules-apply] [--claude] [--dsh]
+  agent-sidecar install [--auto] [--no-rules | --mcp-only] [--codex] [--codex-apply] [--codex-rules-apply] [--claude] [--dsh]
   agent-sidecar doctor [--port <n>] [--plugin-dir <dir>]
   agent-sidecar open [--codex] [--port <n>] [--data-dir <dir>]
   agent-sidecar serve [server 参数...]
@@ -266,6 +277,8 @@ function printHelp() {
 子命令:
   install      安装 Antigravity 插件（~/.gemini/config/plugins/agent-sidecar）；
                --auto 自动探测并安全接入本机已安装的 Codex / Claude Code 等宿主；
+               --no-rules 与 --auto / --codex-apply 组合时跳过协作规则写入，不改写用户全局 AGENTS.md；
+               --mcp-only 等价于 --auto --no-rules：只安装插件与 MCP 接入，保留用户现有工作流 / Maestro 等规则；
                --codex 预览 Codex 配置，--codex-apply 备份并写入 [mcp_servers.agent_sidecar]，
                --codex-rules-apply 备份并写入 Codex 精简协作规则；
                --claude 安全写入 ~/.claude.json 的 mcpServers.agent_sidecar；
@@ -520,6 +533,7 @@ function cmdInstall(argv) {
     console.log(`[OK] Antigravity 插件已安装: ${installed.pluginDir}（v${installed.version}）`);
     console.log(`     MCP Server: ${toPosixPath(installed.serverEntry)}`);
     console.log(`     插件清单: ${installed.pluginManifest}`);
+    printPosixCliLinkResult(ensurePosixCliLink(ROOT_DIR));
     console.log('');
   }
 
@@ -528,7 +542,7 @@ function cmdInstall(argv) {
   const codexAuto = flags.auto && hosts.codexDetected;
   if (codexRequested || codexAuto) {
     const applyConfig = flags.codexApply || flags.auto;
-    const applyRules = flags.codexRulesApply || flags.auto;
+    const applyRules = (flags.codexRulesApply || flags.auto) && !flags.noRules;
     if (applyConfig) {
       try {
         const res = writeCodexConfig({ pluginDir, dataDir });
@@ -569,6 +583,10 @@ function cmdInstall(argv) {
         console.error(`[FAIL] Codex 协作规则写入失败: ${errorMessage(error)}`);
         process.exitCode = 1;
       }
+    } else if (flags.noRules && (flags.codexRulesApply || flags.auto)) {
+      console.log(
+        '[SKIP] 已指定 --no-rules / --mcp-only：跳过改写 Codex AGENTS.md 协作规则（保留你现有的工作流 / Maestro 等全局规则）。',
+      );
     }
   } else if (flags.auto && !hosts.codexDetected) {
     console.log('[SKIP] 未检测到 Codex，跳过 Codex 接入（需要时运行: agent-sidecar install --codex-apply）。');
@@ -617,9 +635,10 @@ function cmdInstall(argv) {
 
   if (shouldInstallPlugin) {
     console.log('\n下一步:');
-    console.log('  1) 重启 / 重载 Antigravity，新开对话让 AI 调用 workbench_open（或说“用 AgentSidecar ratio-10 帮我完成当前任务”）。');
+    console.log('  1) 重启 / 重载 Antigravity，新开对话让 AI 调用 workbench_open（或说“用 AgentSidecar 帮我完成当前任务”）。');
     console.log('  2) 运行 `agent-sidecar doctor` 全面体检（宿主接入、CLI 矩阵与本地健康检查）。');
     console.log(`  3) 运行 \`agent-sidecar open\` 打开固定 Web 工作台 http://127.0.0.1:${DEFAULT_WEB_PORT}。`);
+    console.log('  提示: 如需保留你现有的全局 AGENTS.md 规则（如 Maestro 协作规则），可在安装时加 --no-rules 或改用 --mcp-only。');
   }
 }
 

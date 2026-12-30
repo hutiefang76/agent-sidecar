@@ -153,18 +153,18 @@ function makeCustomPreset(index: number): WorkflowPreset {
   };
 }
 
-/* ------------------ 测试 1：版本号统一 2.0.0 ------------------ */
+/* ------------------ 测试 1：版本号统一 2.1.0 ------------------ */
 
-test('1. APP_VERSION === 2.0.0 且与 package.json、plugin/plugin.json 一致', () => {
+test('1. APP_VERSION === 2.1.0 且与 package.json、plugin/plugin.json 一致', () => {
   const pkg = JSON.parse(
     fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
   ) as { version: string };
   const plugin = JSON.parse(
     fs.readFileSync(new URL('../plugin/plugin.json', import.meta.url), 'utf8'),
   ) as { version: string };
-  assert.equal(APP_VERSION, '2.0.0');
-  assert.equal(pkg.version, '2.0.0');
-  assert.equal(plugin.version, '2.0.0');
+  assert.equal(APP_VERSION, '2.1.0');
+  assert.equal(pkg.version, '2.1.0');
+  assert.equal(plugin.version, '2.1.0');
   assert.equal(pkg.version, APP_VERSION);
   assert.equal(plugin.version, APP_VERSION);
 });
@@ -350,15 +350,15 @@ test('4. saveGlobalSettings 支持最多 5 套自定义 workflowPresets（第 6 
 
     // 默认配置自动补齐内置预设
     const initial = await orch.getGlobalOverview();
-    assert.equal(initial.config.activeWorkflowPresetId, 'default-standard');
+    assert.equal(initial.config.activeWorkflowPresetId, 'standard-dev');
     assert.equal(initial.config.workflowPresets?.length, DEFAULT_WORKFLOW_PRESETS.length);
     assert.ok(
-      initial.config.workflowPresets?.some((p) => p.id === 'default-standard'),
-      '应包含内置默认流程预设 default-standard',
+      initial.config.workflowPresets?.some((p) => p.id === 'standard-dev'),
+      '应包含内置标准研发流程预设 standard-dev',
     );
     assert.ok(
-      initial.config.workflowPresets?.some((p) => p.id === 'default-race-compare'),
-      '应包含内置赛马预设 default-race-compare',
+      initial.config.workflowPresets?.some((p) => p.id === 'race-compare'),
+      '应包含内置赛马预设 race-compare',
     );
 
     // 5 套自定义 + 2 套内置 = 合法
@@ -433,7 +433,7 @@ test('4. saveGlobalSettings 支持最多 5 套自定义 workflowPresets（第 6 
       reset.config.workflowPresets?.map((p) => p.id),
       DEFAULT_WORKFLOW_PRESETS.map((p) => p.id),
     );
-    assert.equal(reset.config.activeWorkflowPresetId, 'default-standard');
+    assert.equal(reset.config.activeWorkflowPresetId, 'standard-dev');
     assert.ok(
       !reset.config.workflowPresets?.some((p) => p.id.startsWith('custom-preset-')),
       '重置后不应残留个人自定义预设',
@@ -444,7 +444,7 @@ test('4. saveGlobalSettings 支持最多 5 套自定义 workflowPresets（第 6 
       store: new JsonlRunStore(path.join(tmpRoot, 'data')),
     });
     const snapshotAfterReload = await reloaded.getSnapshot();
-    assert.equal(snapshotAfterReload.activeWorkflowPresetId, 'default-standard');
+    assert.equal(snapshotAfterReload.activeWorkflowPresetId, 'standard-dev');
     assert.equal(
       snapshotAfterReload.workflowPresets?.length,
       DEFAULT_WORKFLOW_PRESETS.length,

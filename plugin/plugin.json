@@ -1,7 +1,7 @@
 {
   "name": "agent-sidecar",
   "displayName": "AgentSidecar",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "AgentSidecar（边车台）：原生 AI App 的多模型 CLI 子 Agent 委派与可观测工作台。按目标比例（1%-80%）混编便宜与强模型，在侧边栏实时观测子 Agent 并随时插话。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

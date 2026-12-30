@@ -13,6 +13,7 @@ import {
   probeExistingPinhaofanHealth,
   startHttpBridge,
 } from '../hosts/http-server.js';
+import type { HttpBridgeHandle } from '../hosts/http-server.js';
 import { createPinhaofanMcpServer } from '../hosts/mcp-server.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -104,10 +105,13 @@ async function main(): Promise<void> {
   process.once('SIGTERM', () => handleShutdownSignal('SIGTERM'));
 
   // 启动本地轻量 HTTP/SSE 镜像（若沙箱禁绑端口则静默退化，不影响 MCP stdio）
+  // v2.1.0：保留 HTTP 桥句柄供 MCP workbench_open 查询在线 SSE 看板客户端数（Codex 智能自动拉起防重）
+  let httpBridgeHandle: HttpBridgeHandle | undefined;
   try {
     const httpHandle = await startHttpBridge(orchestrator, loadUiHtml, httpPort, {
       reuseExisting,
     });
+    httpBridgeHandle = httpHandle;
     if (httpOnly) {
       if (httpHandle.reused) {
         process.stderr.write(
@@ -125,7 +129,11 @@ async function main(): Promise<void> {
     }
   }
 
-  const mcpServer = createPinhaofanMcpServer(orchestrator, loadUiHtml);
+  const mcpServer = createPinhaofanMcpServer(
+    orchestrator,
+    loadUiHtml,
+    httpBridgeHandle,
+  );
   const transport = new StdioServerTransport();
   await mcpServer.connect(transport);
 }

@@ -2,7 +2,7 @@
 
 > **AgentSidecar**（`agent-sidecar`，中文昵称「边车台」）是给原生 AI App（Antigravity / Codex / Claude Code / DeepSeek Harness / Reasonix …）加装的 **MCP 侧车（sidecar）**：主 AI 继续用你正在用的 App 与模型，重复、批量的编码 / 检索 / 测试工作下沉给更便宜的官方 CLI 子 Agent；1% ~ 80% 省流路由、三层实时 DAG、0-Token 门禁、独立只读审核，全部在本地环回里运行。
 >
-> 当前版本：**v2.0.0** · 许可证：[MIT](./LICENSE) · 运行要求：**Node.js >= 20**
+> 当前版本：**v2.1.0** · 许可证：[MIT](./LICENSE) · 运行要求：**Node.js >= 20**
 
 ## 为什么不另起炉灶？
 
@@ -14,48 +14,80 @@
 | 封装各家 API Key / 自建代理 | **全部直连官方 CLI**（Codex CLI、Claude Code、Gemini CLI、dsh、Reasonix、OpenCode…），复用你已登录的官方客户端 |
 | 云端调度 / 上报遥测 | **100% 本地**：HTTP + SSE 只监听 `127.0.0.1`，数据落在本机用户目录，Token 不落盘、不外发 |
 
-## 🤖 丢给你的 AI，10 秒全自动装好
+## 🤖 丢给你的 AI，10 秒零编译极速安装
 
-把下面这段直接复制给 Antigravity / Codex / Claude Code / DeepSeek 里的 AI：
+把下面这段直接复制给 Antigravity / Codex / Claude Code / DeepSeek / Reasonix 里的 AI：
 
 ```text
-请帮我安装并配置 AgentSidecar（agent-sidecar）：
-1) 运行 `npx agent-sidecar install --auto`（若在本仓库内则运行 `node bin/agent-sidecar.mjs install --auto`）；
-2) 运行 `npx agent-sidecar doctor` 做一次全面体检；
-3) 运行 `npx agent-sidecar open` 打开本地工作台 http://127.0.0.1:3777。
-全程不要提权，不要手动修改 Antigravity 的 config.json；任何已存在的 Codex / Claude Code 配置请先备份再写入。完成后向我汇报 doctor 输出与生效步骤。
+请帮我安装 AgentSidecar（agent-sidecar），严格按以下 2 步执行；不要读源码，不要运行 npm install / npm ci / npm run build：
+1) 下载并解压预编译包（已内置单文件构建产物，0 依赖）：
+   curl -fsSL -o agent-sidecar-prebuilt.tar.gz https://github.com/hutiefang76/agent-sidecar/releases/latest/download/agent-sidecar-prebuilt.tar.gz
+   mkdir -p agent-sidecar && tar -xzf agent-sidecar-prebuilt.tar.gz -C agent-sidecar && cd agent-sidecar
+2) 安装并全面体检：
+   node bin/agent-sidecar.mjs install --auto
+   node bin/agent-sidecar.mjs doctor
+如需保留我现有的全局 AGENTS.md（例如 Maestro 等协作规则），请把第 2 步改为 `node bin/agent-sidecar.mjs install --auto --no-rules`（或 `node bin/agent-sidecar.mjs install --mcp-only`）。
+全程不要提权，不要手动修改 Antigravity 的 config.json；已存在的 Codex / Claude Code 配置会先自动备份再写入。完成后向我汇报 doctor 输出与生效步骤。
 ```
 
-> AI 只需要运行 3 条命令：安装、体检、打开。`--auto` 会自动探测本机宿主并安全接入（自动备份 + 原子写入）。
+> AI 只需 2 步：解压预编译包 → 安装 + 体检。**无需 `npm ci`、无需 `npm run build`**：包内 `dist/server.mjs` 与 `dist/hook.mjs` 已单文件打包、`dist/index.html` 已单文件内联，用户侧 **0 次 `npm install`、0 次编译**，5 秒装完。
 
-## ⚡ 30 秒命令行安装
+## ⚡ 5 秒命令行极速安装（无需 `npm install` / 无需编译）
+
+### macOS / Linux
 
 ```bash
-# 安装：把 Antigravity 插件装到用户目录；--auto 同时安全接入已检测到的 Codex / Claude Code 等宿主
+# 1) 下载并解压预编译包（0 依赖，无 src/、ui/、tests/、node_modules/）
+curl -fsSL -o agent-sidecar-prebuilt.tar.gz \
+  https://github.com/hutiefang76/agent-sidecar/releases/latest/download/agent-sidecar-prebuilt.tar.gz
+mkdir -p agent-sidecar && tar -xzf agent-sidecar-prebuilt.tar.gz -C agent-sidecar
+cd agent-sidecar
+
+# 2) 安装 + 体检（--auto 自动探测本机宿主并安全接入；自动备份 + 原子写入）
+node bin/agent-sidecar.mjs install --auto
+node bin/agent-sidecar.mjs doctor
+
+# 想保留你现有的全局 AGENTS.md（如 Maestro 等协作规则）时使用：
+node bin/agent-sidecar.mjs install --auto --no-rules   # 或：node bin/agent-sidecar.mjs install --mcp-only
+```
+
+### Windows（PowerShell）
+
+```powershell
+curl.exe -fsSL -o agent-sidecar-prebuilt.tar.gz https://github.com/hutiefang76/agent-sidecar/releases/latest/download/agent-sidecar-prebuilt.tar.gz
+mkdir agent-sidecar | Out-Null
+tar -xzf agent-sidecar-prebuilt.tar.gz -C agent-sidecar
+cd agent-sidecar
+node bin/agent-sidecar.mjs install --auto
+node bin/agent-sidecar.mjs doctor
+```
+
+> - **无需 `npm ci`、无需 `npm run build`**：预编译包不包含 `node_modules/`、`src/`、`ui/`、`tests/`、`.workflow/`。
+> - macOS / Linux 安装时会自动为 `bin/agent-sidecar.mjs` 补可执行权限（`chmod 755`），并尝试创建 `~/.local/bin/agent-sidecar` 软链（失败不阻断安装，只打印清晰路径提示）。
+> - 完整细节见 [INSTALL.md](./INSTALL.md)。
+
+### 其他安装方式（可选）
+
+```bash
+# 通过 npm 全局安装（仍可用）
 npx agent-sidecar install --auto
-
-# 全面体检：Node 版本、构建产物、插件状态、宿主接入、本机 CLI 矩阵、本地健康检查
 npx agent-sidecar doctor
-
-# 拉起或复用 http://127.0.0.1:3777，并用默认浏览器打开
 npx agent-sidecar open
-```
 
-从源码仓库安装：
-
-```bash
-npm install
+# 从源码仓库安装（开发者）
+npm ci
 npm run build
 node bin/agent-sidecar.mjs install --auto
+npm run pack:prebuilt   # 生成 release/agent-sidecar-v2.1.0-prebuilt.tar.gz 预编译包（发布用）
 ```
 
 更多子命令：
 
 ```bash
-npx agent-sidecar open --codex   # 直接打开 Codex 常驻跟随视图（?host=codex&follow=1）
-npx agent-sidecar serve          # 前台启动 dist/server.mjs（透传参数）
-npx agent-sidecar uninstall      # 打印安全卸载与清理指南
-npx agent-sidecar --help         # 全部命令与参数
+node bin/agent-sidecar.mjs open --codex   # 打开 Codex 常驻跟随视图（?host=codex&follow=1）
+node bin/agent-sidecar.mjs serve          # 前台启动 dist/server.mjs（透传参数）
+node bin/agent-sidecar.mjs uninstall      # 打印安全卸载与清理指南
+node bin/agent-sidecar.mjs --help         # 全部命令与参数
 ```
 
 ## 🧩 多宿主使用指南
@@ -70,7 +102,7 @@ npx agent-sidecar --help         # 全部命令与参数
 
 1. 运行 `npx agent-sidecar install --codex-apply --codex-rules-apply`：
    - 自动备份并写入 `[mcp_servers.agent_sidecar]`（优先 `CODEX_HOME`，其次 `~/.codex/config.toml`）；
-   - 以幂等围栏块写入精简静态协作规则（`$CODEX_HOME/AGENTS.md`，保留你原有的其他规则）；
+   - 以幂等围栏块写入精简静态协作规则（`$CODEX_HOME/AGENTS.md`，保留你原有的其他规则）；若想完全不改写 `AGENTS.md`（保留现有 Maestro 等规则），改用 `install --auto --no-rules` 或 `install --mcp-only`；
 2. 在 Codex 桌面端右侧「新标签页 → 页面」贴入：
 
    ```text
@@ -98,6 +130,30 @@ npx agent-sidecar install --dsh   # 打印可直接粘贴的 mcpServers 配置�
   }
 }
 ```
+
+## 🧭 5 套可选工作流谱系与启动公示
+
+`pipeline_create` 时主 AI 会按任务规模从 5 套工作流谱系中**自主选型**，并**主动向用户一句话简短公示**所选谱系与理由：
+
+| 谱系 ID | 适用场景 | 默认形态 |
+| --- | --- | --- |
+| `quick-fix` | 1~2 文件精准小改、单点缺陷修复 | 单路执行 + 轻量验证 |
+| `standard-dev` | 常规多文件开发 / 缺陷闭环 | 规划 → 编码 → 测试 → 独立只读审核 → 打回修复 |
+| `parallel-swarm` | 多文件、多子任务可并行拆分 | 拆分并行派发 → 汇总验收 |
+| `race-compare` | 高不确定、多方案对比择优 | 多路赛马实现 → 独立审核对比择优 |
+| `audit-only` | 只读审查、风险与测试缺口排查 | 只读审核，不改码 |
+
+- **不抢占现有工作流 / Maestro / 全局规则**：仅在用户明确要求使用 AgentSidecar，或进入多文件扫描、批量改码、并行独立审核等可委派任务时启用；纯问答、方案讨论、1~2 文件精准小改不启用。
+- **启动公示规范**：创建流水线时主动向用户一句话说明所选谱系与理由（例如：「本次采用 `standard-dev`：涉及 3 个文件，走规划 → 编码 → 测试 → 只读审核闭环」）。
+- **不偏向单一模型**：子 Agent 按当前配置路由到本机已接入的官方 CLI 适配器（`reasonix` / `dsh` / `claude` 等）；严禁在 Codex 内再嵌套调 `codex`。
+- **只装 MCP、不改全局规则**：安装时加 `--no-rules` 或使用 `--mcp-only`（等价于 `--auto --no-rules`），即可保留你现有的工作流 / Maestro 等协作规则。
+
+## 🖥️ Codex 智能自动拉起看板（SSE 在线防重）
+
+- `pipeline_create` 后，所有宿主都会顺手调用一次 `workbench_open(conversationId)` 绑定当前会话看板；
+- **Codex**（无内置侧边栏）在检测到 0 个看板页面在线（SSE 在线数为 0）时，会自动用系统默认浏览器拉起跟随页 `http://127.0.0.1:3777/?host=codex&follow=1`，自动聚焦该宿主下最新活跃流水线；
+- 已有看板页面在线（SSE 有活跃连接）时**只刷新 / 绑定当前会话，不重复弹窗**；
+- 也可手动 `node bin/agent-sidecar.mjs open --codex` 一键拉起服务并打开跟随页。
 
 ## ✨ 核心特性一览
 
@@ -132,7 +188,10 @@ npx agent-sidecar install --dsh   # 打印可直接粘贴的 mcpServers 配置�
 ```text
 bin/agent-sidecar.mjs   # 统一跨平台 CLI（install / doctor / open / serve / uninstall）
 scripts/install.mjs     # 共享安装核心库与传统脚本入口（node scripts/install.mjs）
+scripts/pack-prebuilt.mjs  # 零依赖预编译打包脚本（npm run pack:prebuilt → release/*.tar.gz）
 plugin/                 # Antigravity 插件清单、常驻规则与 sidecar Skill
+dist/                   # 构建产物（server.mjs / hook.mjs 单文件打包，index.html 单文件内联）
+release/                # 预编译发行包输出目录（已 gitignore）
 src/                    # TypeScript 源码（编排内核 / 适配器 / MCP Server / HTTP + SSE）
 ui/                     # 侧栏工作台与总控前端（React 单文件构建）
 docs/ARCHITECTURE.md    # 权威架构与契约
@@ -146,6 +205,7 @@ npm install
 npm run typecheck   # TypeScript 严格模式检查
 npm test            # node:test 全量单测
 npm run build       # 构建 dist/index.html、dist/server.mjs、dist/hook.mjs
+npm run pack:prebuilt  # 打包最小运行集：release/agent-sidecar-v2.1.0-prebuilt.tar.gz（发布用）
 npm run doctor      # 本地体检（agent-sidecar doctor）
 npm run web         # 启动 / 复用固定端口单例 Web 工作台
 ```

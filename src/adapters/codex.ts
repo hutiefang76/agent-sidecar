@@ -11,6 +11,7 @@ import type {
 import { createMetricsTracker, runCliProcess } from './cli-runner.js';
 import { extractUsageMetrics } from './usage-normalizer.js';
 import { resolveExecutableOnPath } from './probe.js';
+import { unwrapWindowsCmd } from './cmd-unwrap.js';
 import { asPlainRecord, normalizeCapturedModel } from '../core/naming.js';
 import { readCodexSessionModel } from '../core/host-probe.js';
 
@@ -25,13 +26,55 @@ function mapCodexSandbox(mode: PermissionMode): string {
   }
 }
 
-function resolveCodexEntry(): { bin: string; prefixArgs: string[] } {
+function resolveCodexEntry(): { bin: string; prefixArgs: string[]; error?: string } {
   const customJs = readSidecarEnv('CODEX_JS');
   if (customJs && fs.existsSync(customJs)) {
     return { bin: process.execPath, prefixArgs: [customJs] };
   }
+  if (process.platform === 'win32') {
+    // v2.1.0：Windows Node 24 下 spawn('*.cmd', { shell: false }) 会报 EINVAL，
+    // 与 reasonix.ts 保持一致：安全解包 codex.cmd 为直连 exe / node + 脚本入口
+    const resolved = resolveExecutableOnPath('codex');
+    if (resolved) {
+      const cmdCandidate = /\.(cmd|bat)$/i.test(resolved)
+        ? resolved
+        : fs.existsSync(`${resolved}.cmd`)
+          ? `${resolved}.cmd`
+          : undefined;
+      let unwrapError: string | undefined;
+      if (cmdCandidate) {
+        const unwrapped = unwrapWindowsCmd(cmdCandidate);
+        if (unwrapped.ok) {
+          return { bin: unwrapped.bin, prefixArgs: unwrapped.prefixArgs };
+        }
+        unwrapError = unwrapped.error;
+      }
+      const relativeJs = path.join(
+        path.dirname(resolved),
+        'node_modules',
+        '@openai',
+        'codex',
+        'bin',
+        'codex.js',
+      );
+      if (fs.existsSync(relativeJs)) {
+        return { bin: process.execPath, prefixArgs: [relativeJs] };
+      }
+      if (/\.exe$/i.test(resolved)) {
+        return { bin: resolved, prefixArgs: [] };
+      }
+      if (unwrapError) {
+        return {
+          bin: '',
+          prefixArgs: [],
+          error: `无法启动 Codex CLI：Windows 禁止直接拉起 .cmd/.bat（${cmdCandidate}），且安全解包失败：${unwrapError} 请配置环境变量 CODEX_JS 指向 codex 脚本入口（node + 脚本路径）或安装 .exe 版本。`,
+        };
+      }
+    }
+    return { bin: 'codex.cmd', prefixArgs: [] };
+  }
   return {
-    bin: process.platform === 'win32' ? 'codex.cmd' : 'codex',
+    bin: 'codex',
     prefixArgs: [],
   };
 }
@@ -265,7 +308,18 @@ export class CodexAdapter implements WorkerAdapter {
   }
 
   run(request: WorkerRunRequest, callbacks: WorkerRunCallbacks): WorkerRunHandle {
-    const { bin, prefixArgs } = resolveCodexEntry();
+    const entry = resolveCodexEntry();
+    if (entry.error) {
+      return {
+        promise: Promise.resolve({
+          exitCode: 1,
+          sessionId: request.resumeSessionId,
+          error: entry.error,
+        }),
+        abort() {},
+      };
+    }
+    const { bin, prefixArgs } = entry;
     const args = buildCodexArgs(prefixArgs, request);
 
     const state: CodexParseState = {

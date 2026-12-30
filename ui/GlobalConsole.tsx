@@ -305,12 +305,25 @@ const WORKFLOW_TASK_PATTERN_OPTIONS: Array<{ id: TaskPattern; label: string }> =
 /**
  * 内置默认流程预设兜底（与后端 createDefaultWorkflowPresets 同一份模板）：
  * 仅在概览尚未下发 workflowPresets 字段时用于展示，避免空白画布。
+ * v2.1.0：完整覆盖 5 套内置工作流谱系（极速单兵 / 标准研发闭环 / 并行分工攻坚 / 赛马优选 / 只读深度审计）。
  */
 const FALLBACK_WORKFLOW_PRESETS: WorkflowPreset[] = [
   {
+    id: 'default-solo-fast',
+    name: '极速单兵',
+    description:
+      '单兵直推的极速路径：一名执行者直连门禁快速收口，适合小修小改与明确单点任务',
+    builtin: true,
+    steps: [
+      { id: 'implement', phase: 'implement', label: '单兵直推实现', taskPattern: 'handoff' },
+      { id: 'test', phase: 'test', label: '门禁快速验收', taskPattern: 'handoff' },
+    ],
+  },
+  {
     id: 'default-standard',
-    name: '标准研发闭环（默认）',
-    description: '规划 → 编码 → 测试 → 独立只读审核 → 打回修复的完整闭环',
+    name: '标准研发闭环',
+    description:
+      '规划 → 编码 → 测试 → 独立只读审核 → 打回修复的完整闭环，适合常规功能开发',
     builtin: true,
     steps: [
       { id: 'plan', phase: 'plan', label: '规划扫描', taskPattern: 'assign' },
@@ -321,9 +334,23 @@ const FALLBACK_WORKFLOW_PRESETS: WorkflowPreset[] = [
     ],
   },
   {
+    id: 'default-parallel-split',
+    name: '并行分工攻坚',
+    description:
+      '先拆解再并行分工实现、统一汇总审核验收，适合可切分的中大型任务攻坚',
+    builtin: true,
+    steps: [
+      { id: 'plan', phase: 'plan', label: '需求拆解分工', taskPattern: 'assign' },
+      { id: 'implement', phase: 'implement', label: '并行分工实现', taskPattern: 'assign' },
+      { id: 'review', phase: 'review', label: '汇总只读审核', taskPattern: 'review' },
+      { id: 'test', phase: 'test', label: '统一门禁验收', taskPattern: 'handoff' },
+    ],
+  },
+  {
     id: 'default-race-compare',
-    name: '赛马并行择优',
-    description: '多路并行赛马实现，独立审核对比择优，最终验收收口',
+    name: '赛马优选',
+    description:
+      '多路并行赛马实现，独立审核对比择优，最终验收收口，适合方案不确定需比稿的任务',
     builtin: true,
     steps: [
       { id: 'plan', phase: 'plan', label: '需求拆解', taskPattern: 'assign' },
@@ -332,7 +359,36 @@ const FALLBACK_WORKFLOW_PRESETS: WorkflowPreset[] = [
       { id: 'test', phase: 'test', label: '最终验收', taskPattern: 'handoff' },
     ],
   },
+  {
+    id: 'default-audit-readonly',
+    name: '只读深度审计',
+    description:
+      '只读扫描与独立复核，不落任何代码改动，适合安全审计、故障复盘与代码体检',
+    builtin: true,
+    steps: [
+      { id: 'plan', phase: 'plan', label: '审计范围扫描', taskPattern: 'assign' },
+      { id: 'review', phase: 'review', label: '只读深度审计', taskPattern: 'review' },
+      { id: 'test', phase: 'test', label: '复核与结论报告', taskPattern: 'handoff' },
+    ],
+  },
 ];
+
+/** v2.1.0：工作流谱系图标判定（与工作台编排公示条同一套语义关键词） */
+const WORKFLOW_PRESET_ICON_RULES: Array<{ pattern: RegExp; icon: string }> = [
+  { pattern: /极速|单兵|快修|轻量|solo|speed|fast|quick/i, icon: '⚡' },
+  { pattern: /标准|闭环|默认|standard|default/i, icon: '🧭' },
+  { pattern: /并行|分工|攻坚|parallel|split|swarm/i, icon: '🔀' },
+  { pattern: /赛马|择优|对比|race/i, icon: '🏁' },
+  { pattern: /只读|审计|体检|巡检|audit|readonly|read-only/i, icon: '🔍' },
+];
+
+function workflowPresetIcon(preset: { id?: string; name?: string }): string {
+  const haystack = `${preset.name ?? ''} ${preset.id ?? ''}`;
+  return (
+    WORKFLOW_PRESET_ICON_RULES.find((rule) => rule.pattern.test(haystack))?.icon ??
+    '🧩'
+  );
+}
 
 function workflowPhaseLabel(phase: WorkflowPresetStep['phase']): string {
   return WORKFLOW_PHASE_OPTIONS.find((opt) => opt.id === phase)?.label ?? phase;
@@ -2857,6 +2913,9 @@ export function GlobalConsole({
     const pendingDeletePreset = presetPendingDeleteId
       ? presetDrafts.find((preset) => preset.id === presetPendingDeleteId)
       : undefined;
+    const builtinPresetDrafts = presetDrafts.filter(
+      (preset) => preset.builtin === true,
+    );
 
     return (
       <div className="gc-card wp-card">
@@ -2864,8 +2923,9 @@ export function GlobalConsole({
           <div>
             <div className="gc-card-title">流程预设编排（拖拽可视化）</div>
             <div className="gc-card-desc">
-              内置模板 + 最多 {MAX_CUSTOM_WORKFLOW_PRESETS} 套个人配置；可鼠标拖拽或点击 ← / → 调整阶段顺序，
-              点击「保存当前流程配置」原子持久化并立即生效。
+              内置 5 套工作流谱系（极速单兵 / 标准研发闭环 / 并行分工攻坚 / 赛马优选 /
+              只读深度审计）+ 最多 {MAX_CUSTOM_WORKFLOW_PRESETS} 套个人配置；可鼠标拖拽或点击 ← / →
+              调整阶段顺序，点击「保存当前流程配置」原子持久化并立即生效。
             </div>
           </div>
           <div className="wp-head-actions">
@@ -2926,9 +2986,14 @@ export function GlobalConsole({
                   className={`wp-slot ${isSelected ? 'selected' : ''} ${
                     isActive ? 'active' : ''
                   }`}
-                  title={preset.description || preset.name}
+                  title={`${workflowPresetIcon(preset)} ${preset.name}${
+                    preset.description ? `：${preset.description}` : ''
+                  }`}
                   onClick={() => selectWorkflowPresetForPreview(preset.id)}
                 >
+                  <span className="wp-slot-icon" aria-hidden="true">
+                    {workflowPresetIcon(preset)}
+                  </span>
                   <span className="wp-slot-name">{preset.name}</span>
                   <span
                     className={`wp-slot-tag ${
@@ -2947,13 +3012,50 @@ export function GlobalConsole({
           </span>
         </div>
 
+        {/* v2.1.0：内置工作流谱系速览（完整呈现 5 套内置预设及适用场景，点击可切换预览） */}
+        {builtinPresetDrafts.length > 0 && (
+          <div className="wp-lineage" aria-label="内置工作流谱系">
+            <span className="wp-lineage-title">内置工作流谱系</span>
+            <div className="wp-lineage-list">
+              {builtinPresetDrafts.map((preset) => {
+                const isSelected = preset.id === current?.id;
+                const isActive = preset.id === activePresetIdDraft;
+                return (
+                  <button
+                    key={`lineage-${preset.id}`}
+                    type="button"
+                    className={`wp-lineage-chip ${isSelected ? 'selected' : ''} ${
+                      isActive ? 'active' : ''
+                    }`}
+                    title={`${preset.name}${
+                      preset.description ? `：${preset.description}` : ''
+                    }`}
+                    onClick={() => selectWorkflowPresetForPreview(preset.id)}
+                  >
+                    <span className="wp-lineage-icon" aria-hidden="true">
+                      {workflowPresetIcon(preset)}
+                    </span>
+                    <span className="wp-lineage-name">{preset.name}</span>
+                    {preset.description && (
+                      <span className="wp-lineage-desc">{preset.description}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {!current && <div className="gc-empty">尚未加载流程预设配置。</div>}
 
         {current && (
           <>
             <div className="wp-current-bar">
               <div className="wp-current-info">
-                <strong>{current.name}</strong>
+                <strong>
+                  <span aria-hidden="true">{workflowPresetIcon(current)}</span>{' '}
+                  {current.name}
+                </strong>
                 <span className="wp-hint">
                   {readonly
                     ? '内置模板只读 · 可「另存为个人配置」后自由编排'

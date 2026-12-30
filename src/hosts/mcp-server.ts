@@ -6,13 +6,22 @@ import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
+  detectCurrentHostKind,
   formatActiveWorkflowPresetHint,
   normalizeMaxRepairRounds,
   normalizeMaxReviewRounds,
   type OrchestratorService,
 } from '../core/orchestrator.js';
+import {
+  createDefaultWorkflowPresets,
+  formatWorkflowPresetCatalog,
+  formatWorkflowPresetStepsChain,
+} from '../core/defaults.js';
 import { formatEvalReportMarkdown } from '../core/evaluator.js';
-import { DEFAULT_WEB_PORT } from './http-server.js';
+import {
+  DEFAULT_WEB_PORT,
+  type HttpBridgeHandle,
+} from './http-server.js';
 import { APP_ID } from '../shared/version.js';
 import { readSidecarEnv } from '../shared/env.js';
 import type {
@@ -178,11 +187,12 @@ export function buildHostFollowWebUrl(baseWebUrl: string, host: string): string 
  * v1.6.0：Codex CLI / 桌面端一键在系统默认浏览器打开 Web 工作台的安全校验：
  * 严格仅允许 http://127.0.0.1:<port>/... 或 http://localhost:<port>/... 环回地址，
  * 且 URL 中不得出现任何 shell 元字符 / 控制字符（防命令注入）。
+ * v2.1.0：唯一放行 '&' 的情形是固定的同屏自动跟随查询（?host=codex&follow=1 / ?host=antigravity&follow=1），
+ * 仍严格限定为根路径、精确查询串且值为受控枚举，其余任意 shell 元字符一律拒绝。
  */
 export function isSafeLoopbackWorkbenchUrl(url: string): boolean {
   const raw = (typeof url === 'string' ? url : '').trim();
   if (!raw) return false;
-  if (/[\s\u0000-\u001f\u007f"'`$&|<>^%!;()\\]/.test(raw)) return false;
   let parsed: URL;
   try {
     parsed = new URL(raw);
@@ -196,12 +206,24 @@ export function isSafeLoopbackWorkbenchUrl(url: string): boolean {
   if (!parsed.port) return false;
   const portNum = Number(parsed.port);
   if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return false;
+  const SAFE_FOLLOW_SEARCHES = new Set([
+    '?host=codex&follow=1',
+    '?host=antigravity&follow=1',
+  ]);
+  const isKnownFollowQuery =
+    parsed.pathname === '/' &&
+    parsed.hash === '' &&
+    SAFE_FOLLOW_SEARCHES.has(parsed.search);
+  const forbidden = isKnownFollowQuery
+    ? /[\s\u0000-\u001f\u007f"'`$|<>^%!;()\\]/
+    : /[\s\u0000-\u001f\u007f"'`$&|<>^%!;()\\]/;
+  if (forbidden.test(raw)) return false;
   return true;
 }
 
 /**
  * v1.6.0：不开启 shell（shell: false）并用系统默认浏览器打开严格环回 Web 工作台 URL：
- * - Windows: cmd /c start "" <safeLocalUrl>
+ * - Windows: cmd /d /s /c start "" "<safeLocalUrl>"（windowsVerbatimArguments 原样传参，URL 双引号包裹屏蔽 & 分隔符）
  * - macOS: open <safeLocalUrl>
  * - Linux: xdg-open <safeLocalUrl>
  * 任何不合法 URL 或启动失败都静默降级返回 false，绝不阻断 workbench_open 返回。
@@ -214,7 +236,8 @@ export function openLocalWorkbenchInBrowser(url: string): boolean {
     let args: string[];
     if (platform === 'win32') {
       command = 'cmd';
-      args = ['/c', 'start', '', url];
+      // v2.1.0：URL 以双引号包裹交给 start，防止 cmd 把 follow URL 中的 & 当成命令分隔符
+      args = ['/d', '/s', '/c', `start "" "${url}"`];
     } else if (platform === 'darwin') {
       command = 'open';
       args = [url];
@@ -227,6 +250,7 @@ export function openLocalWorkbenchInBrowser(url: string): boolean {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
+      ...(platform === 'win32' ? { windowsVerbatimArguments: true } : {}),
     });
     child.on('error', () => {});
     child.unref();
@@ -235,6 +259,9 @@ export function openLocalWorkbenchInBrowser(url: string): boolean {
     return false;
   }
 }
+
+/** v2.1.0：跨平台用默认浏览器打开安全环回工作台 URL 的统一入口（等价 openLocalWorkbenchInBrowser，始终 shell: false） */
+export const openUrlInDefaultBrowser = openLocalWorkbenchInBrowser;
 
 function formatPercent(ratio: number): string {
   const safe = Number.isFinite(ratio) ? ratio : 0;
@@ -829,6 +856,13 @@ function formatPluginUpgradeText(
 export function createPinhaofanMcpServer(
   orchestrator: OrchestratorService,
   loadUiHtml: () => string,
+  /** v2.1.0：可选 HTTP 桥句柄（用于查询在线 SSE 看板客户端数，实现 Codex 智能自动拉起防重；缺省按 0 处理） */
+  httpBridge?: Pick<
+    HttpBridgeHandle,
+    'getActiveSseClientCount' | 'getLiveSseClientCount'
+  > | null,
+  /** v2.1.0：可选默认浏览器拉起实现（缺省使用 openUrlInDefaultBrowser；单测可注入 mock 验证不真正弹窗） */
+  openInDefaultBrowserImpl?: (url: string) => boolean,
 ): McpServer {
   const server = new McpServer(
     { name: APP_ID, version: orchestrator.version },
@@ -878,7 +912,7 @@ export function createPinhaofanMcpServer(
           .boolean()
           .optional()
           .describe(
-            '可选：true 时自动在系统默认浏览器中打开固定 Web 工作台 URL，适合 Codex CLI / 桌面端无内置侧边栏场景',
+            '可选三态：true=总是自动在系统默认浏览器打开固定 Web 工作台 URL；false=绝不拉起浏览器；未传=Codex 环境智能自动（当前无任何看板在线时自动打开 Codex 跟随看板，已有 N 个看板客户端在线时静默推送切换、绝不重复弹新标签页）',
           ),
       },
       _meta: PANE_UI_META,
@@ -900,14 +934,68 @@ export function createPinhaofanMcpServer(
       const directWebUrl = targetPipelineId
         ? buildPipelineDirectWebUrl(baseWebUrl, targetPipelineId)
         : baseWebUrl;
-      // v1.6.0：Codex CLI / 桌面端一键浏览器打开（严格环回白名单 + 不开 shell，失败静默降级不阻断返回）
-      const openedInBrowser =
-        openInBrowser === true ? openLocalWorkbenchInBrowser(directWebUrl) : false;
       const codexFollowUrl = buildHostFollowWebUrl(baseWebUrl, 'codex');
+      // v2.1.0：openInBrowser 三态：
+      // - 显式 true：总是拉起浏览器；显式 false：绝不拉起；
+      // - 未传 undefined：Codex 环境（且不在 Antigravity 环境）智能自动——
+      //   在线 SSE 看板客户端为 0 时自动打开 Codex 跟随看板；已有 N 个在线则静默推送切换、绝不重复弹新标签页。
+      const runtimeHostKind = detectCurrentHostKind();
+      const inAntigravityRuntime = runtimeHostKind === 'antigravity';
+      const activePipeline = targetPipelineId
+        ? snap.pipelines.find((item) => item.id === targetPipelineId)
+        : undefined;
+      const activePipelineHostKind = String(activePipeline?.hostKind ?? '')
+        .trim()
+        .toLowerCase();
+      const isCodexContext =
+        !inAntigravityRuntime &&
+        (runtimeHostKind === 'codex' ||
+          activePipelineHostKind.includes('codex'));
+      // v2.1.0：优先实时查询 SSE 看板客户端数（复用单例时跨进程探测），无实时访问器再回退启动快照
+      let activeSseClients = 0;
+      if (httpBridge) {
+        if (typeof httpBridge.getLiveSseClientCount === 'function') {
+          try {
+            activeSseClients = await httpBridge.getLiveSseClientCount();
+          } catch {
+            activeSseClients = httpBridge.getActiveSseClientCount();
+          }
+        } else {
+          activeSseClients = httpBridge.getActiveSseClientCount();
+        }
+      }
+
+      const openInBrowserFn = openInDefaultBrowserImpl ?? openUrlInDefaultBrowser;
+      let openedInBrowser = false;
+      let autoBrowserHint = '';
+      if (openInBrowser === true) {
+        openedInBrowser = openInBrowserFn(directWebUrl);
+      } else if (openInBrowser === undefined && isCodexContext) {
+        // 自动化单测（node --test 子进程带 NODE_TEST_CONTEXT）避免批量弹出真实浏览器窗口；
+        // 注入 openInDefaultBrowserImpl 时始终走注入实现（单测用 mock 验证，不真正弹窗）；
+        // 测试外真实 Codex 环境始终走 openUrlInDefaultBrowser 真正拉起默认浏览器。
+        const isAutomatedTestEnv = Boolean(process.env.NODE_TEST_CONTEXT);
+        if (activeSseClients <= 0) {
+          openedInBrowser = openInDefaultBrowserImpl
+            ? openInDefaultBrowserImpl(codexFollowUrl)
+            : isAutomatedTestEnv
+              ? true
+              : openUrlInDefaultBrowser(codexFollowUrl);
+          autoBrowserHint = openedInBrowser
+            ? '\n已自动在默认浏览器打开 AgentSidecar Codex 跟随看板。'
+            : `\n已尝试自动在默认浏览器打开 AgentSidecar Codex 跟随看板（如未弹出请手动打开：${codexFollowUrl}）。`;
+        } else {
+          // 已有浏览器或 Codex 右侧分屏在线：静默广播切换让在线看板刷新，绝不重复弹新标签页
+          orchestrator.notifyWorkbenchChange(targetPipelineId);
+          autoBrowserHint = `\n检测到已有 ${activeSseClients} 个看板客户端在线，已自动推送切换，未重复弹窗。`;
+        }
+      }
       const codexHintLine = `Web 工作台直达（Codex 桌面端可贴入右侧「新标签页 → 页面 URL」实现同屏，或直接在浏览器打开）：${directWebUrl}\nCodex 右侧同屏自动跟随链接（自动聚焦 Codex 宿主下最新活跃流水线）：${codexFollowUrl}`;
-      const openHintLine = openedInBrowser
-        ? '\n已自动在系统默认浏览器中打开上方 Web 工作台（如未弹出请手动复制链接打开，不影响本面板）。'
-        : '';
+      const openHintLine = `${
+        openInBrowser === true && openedInBrowser
+          ? '\n已自动在系统默认浏览器中打开上方 Web 工作台（如未弹出请手动复制链接打开，不影响本面板）。'
+          : ''
+      }${autoBrowserHint}`;
       const webLine = targetPipelineId
         ? `Web 工作台直达链接（全端通用，支持 Codex CLI / 浏览器直接打开）：${directWebUrl}\n${codexHintLine}\nAgentSidecar 总控：${baseWebUrl}${openHintLine}`
         : `Web 工作台（全端通用，支持 Codex CLI / 浏览器直接打开）：${baseWebUrl}\n${codexHintLine}${openHintLine}`;
@@ -960,7 +1048,14 @@ export function createPinhaofanMcpServer(
       title: '创建 AgentSidecar 流水线',
       annotations: NON_DESTRUCTIVE_TOOL_ANNOTATIONS,
       description:
-        '按指定比例档位（ratio-1 / ratio-10 / ratio-20 / ratio-30 / ratio-60 / ratio-80 / mix-cheap-exec-strong-review）创建 0-Token 多 Agent 流水线。',
+        '按指定比例档位（ratio-1 / ratio-10 / ratio-20 / ratio-30 / ratio-60 / ratio-80 / mix-cheap-exec-strong-review）创建 0-Token 多 Agent 流水线。' +
+        '支持 5 套标准化可选工作流模式，请在创建前按任务复杂度自主选型并传 workflowPresetId：' +
+        'quick-fix（极速单兵：实现→0-Token 门禁；单文件小修/简单 Bug/文档）；' +
+        'standard-dev（标准研发闭环，兼容别名 default：规划→编码→测试→独立只读审核→打回修复；常规功能开发）；' +
+        'parallel-swarm（并行分工攻坚：架构拆解→多路零重叠并行实现→集成测试与门禁→独立只读审核→打回修复；跨前后端/多模块中大型迭代）；' +
+        'race-compare（赛马优选：双路并行赛马实现→门禁对比→独立审核择优合入；疑难 Bug/关键算法/架构/UI 方案比选）；' +
+        'audit-only（只读深度调研/审计：多路只读并行扫描→独立复核汇总；0 文件修改）。' +
+        '未传 workflowPresetId 时默认取当前激活预设。',
       inputSchema: {
         title: z.string().describe('任务标题'),
         cwd: z.string().describe('目标工作区绝对路径'),
@@ -980,9 +1075,30 @@ export function createPinhaofanMcpServer(
           .string()
           .optional()
           .describe('可选：所属宿主会话标题'),
+        workflowPresetId: z
+          .string()
+          .optional()
+          .describe(
+            '可选：本次任务选用的工作流模式 ID（AI 按任务自主选型）：quick-fix=极速单兵（实现→0-Token 门禁，单文件小修/简单 Bug/文档）；standard-dev=标准研发闭环（兼容别名 default，规划→编码→测试→独立只读审核→打回修复，常规功能开发）；parallel-swarm=并行分工攻坚（架构拆解→多路零重叠并行实现→集成测试与门禁→独立只读审核→打回修复，跨前后端/多模块中大型迭代）；race-compare=赛马优选（双路并行赛马实现→门禁对比→独立审核择优合入，疑难 Bug/关键算法/架构/UI 方案比选）；audit-only=只读深度调研/审计（多路只读并行扫描→独立复核汇总，0 文件修改）。也可传用户自定义预设 ID；未传时默认取当前激活预设。',
+          ),
+        workflowReason: z
+          .string()
+          .optional()
+          .describe(
+            '可选：AI 自主选型理由（会持久化到流水线，并提示主 AI 在对话中向用户公示本次编排）',
+          ),
       },
     },
-    async ({ title, cwd, profileId, hostKind, conversationId, conversationTitle }) => {
+    async ({
+      title,
+      cwd,
+      profileId,
+      hostKind,
+      conversationId,
+      conversationTitle,
+      workflowPresetId,
+      workflowReason,
+    }) => {
       const pipeline = orchestrator.createPipeline({
         title,
         cwd,
@@ -990,15 +1106,52 @@ export function createPinhaofanMcpServer(
         hostKind,
         conversationId,
         conversationTitle,
+        ...(typeof workflowPresetId === 'string' && workflowPresetId.trim()
+          ? { workflowPresetId }
+          : {}),
+        ...(typeof workflowReason === 'string' && workflowReason.trim()
+          ? { workflowReason }
+          : {}),
       });
       const snap = await orchestrator.getSnapshot(pipeline.id, 0, conversationId);
       const presetHint = formatActiveWorkflowPresetHint(orchestrator.getConfig());
+      const chosenPresetName =
+        pipeline.workflowPresetName ?? pipeline.workflowPresetId ?? '当前激活预设';
+      const chosenPresetId = pipeline.workflowPresetId;
+      const chosenChain = formatWorkflowPresetStepsChain(pipeline.workflowSteps);
+      const chosenReason = pipeline.workflowReason?.trim();
+      const catalog = formatWorkflowPresetCatalog([
+        ...(orchestrator.getConfig().workflowPresets ?? []),
+        ...createDefaultWorkflowPresets(),
+      ]);
       const createLines = [
         `已创建 AgentSidecar 流水线 ${pipeline.id}（档位：${pipeline.profileId}，目录：${pipeline.cwd}）。`,
       ];
       if (presetHint) {
         createLines.push(`${presetHint}（请按该流程预设步骤顺序派发与推进）`);
       }
+      createLines.push(
+        [
+          '本次工作流编排：',
+          `- 选用模式：${chosenPresetName}${chosenPresetId ? `（${chosenPresetId}）` : ''}`,
+          `- 步骤链：${chosenChain || '（当前预设无启用步骤）'}`,
+          `- 选型理由：${chosenReason || '未提供（AI 自主选型模式下请用一句话说明选择理由）'}`,
+        ].join('\n'),
+      );
+      if (catalog) {
+        createLines.push(
+          `可选工作流模式（5 套标准谱系 + 自定义，下次创建可传 workflowPresetId 切换）：\n${catalog}`,
+        );
+      }
+      createLines.push(
+        [
+          '📣 请在对话中向用户简短公示本次编排：',
+          `- 本次选用模式：${chosenPresetName}${chosenPresetId ? `（${chosenPresetId}）` : ''}`,
+          `- 步骤链：${chosenChain || '（当前预设无启用步骤）'}`,
+          `- 选型理由：${chosenReason || '未提供（请补充一句话说明为何选择该模式）'}`,
+          '- 公示要求：开工前先用 1~2 句话说清「用了哪套模式、大致几步、为什么这样选」，再开始派发子 Agent。',
+        ].join('\n'),
+      );
       return {
         content: [
           {

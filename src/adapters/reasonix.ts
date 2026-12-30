@@ -21,6 +21,7 @@ import {
 } from './cli-runner.js';
 import { extractUsageMetrics } from './usage-normalizer.js';
 import { resolveExecutableOnPath } from './probe.js';
+import { unwrapWindowsCmd } from './cmd-unwrap.js';
 import { asPlainRecord, normalizeCapturedModel } from '../core/naming.js';
 
 export { CwdStartStagger } from './cli-runner.js';
@@ -38,13 +39,52 @@ function mapPermissionMode(mode: PermissionMode): string {
   }
 }
 
-function resolveReasonixEntry(): { bin: string; prefixArgs: string[] } {
+function resolveReasonixEntry(): { bin: string; prefixArgs: string[]; error?: string } {
   const customJs = readSidecarEnv('REASONIX_JS');
   if (customJs && fs.existsSync(customJs)) {
     return { bin: process.execPath, prefixArgs: [customJs] };
   }
+  if (process.platform === 'win32') {
+    const resolved = resolveExecutableOnPath('reasonix');
+    if (resolved) {
+      const cmdCandidate = /\.(cmd|bat)$/i.test(resolved)
+        ? resolved
+        : fs.existsSync(`${resolved}.cmd`)
+          ? `${resolved}.cmd`
+          : undefined;
+      let unwrapError: string | undefined;
+      if (cmdCandidate) {
+        const unwrapped = unwrapWindowsCmd(cmdCandidate);
+        if (unwrapped.ok) {
+          return { bin: unwrapped.bin, prefixArgs: unwrapped.prefixArgs };
+        }
+        unwrapError = unwrapped.error;
+      }
+      const relativeJs = path.join(
+        path.dirname(resolved),
+        'node_modules',
+        'reasonix',
+        'bin',
+        'reasonix.js',
+      );
+      if (fs.existsSync(relativeJs)) {
+        return { bin: process.execPath, prefixArgs: [relativeJs] };
+      }
+      if (/\.exe$/i.test(resolved)) {
+        return { bin: resolved, prefixArgs: [] };
+      }
+      if (unwrapError) {
+        return {
+          bin: '',
+          prefixArgs: [],
+          error: `无法启动 Reasonix CLI：Windows 禁止直接拉起 .cmd/.bat（${cmdCandidate}），且安全解包失败：${unwrapError} 请配置环境变量 REASONIX_JS 指向 reasonix 脚本入口（node + 脚本路径）或安装 .exe 版本。`,
+        };
+      }
+    }
+    return { bin: 'reasonix.cmd', prefixArgs: [] };
+  }
   return {
-    bin: process.platform === 'win32' ? 'reasonix.cmd' : 'reasonix',
+    bin: 'reasonix',
     prefixArgs: [],
   };
 }
@@ -519,7 +559,18 @@ export class ReasonixAdapter implements WorkerAdapter {
   }
 
   run(request: WorkerRunRequest, callbacks: WorkerRunCallbacks): WorkerRunHandle {
-    const { bin, prefixArgs } = resolveReasonixEntry();
+    const entry = resolveReasonixEntry();
+    if (entry.error) {
+      return {
+        promise: Promise.resolve({
+          exitCode: 1,
+          sessionId: request.resumeSessionId,
+          error: entry.error,
+        }),
+        abort() {},
+      };
+    }
+    const { bin, prefixArgs } = entry;
     const metricsFile = path.join(
       os.tmpdir(),
       `pinhaofan-metrics-${request.agentId}-${Date.now()}.json`,

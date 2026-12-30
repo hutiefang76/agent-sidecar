@@ -1,6 +1,6 @@
 {
   "name": "agent-sidecar",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "AgentSidecar（边车台）：原生 AI App 的多模型 CLI 子 Agent 委派与可观测工作台（1%-80% 省流路由 + MCP workbench）。",
   "type": "module",
   "license": "MIT",
@@ -25,6 +25,7 @@
     "build:server": "esbuild src/bin/server.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/server.mjs --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\"",
     "build:hook": "esbuild src/bin/hook.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/hook.mjs --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\"",
     "build": "npm run build:ui && npm run build:server && npm run build:hook",
+    "pack:prebuilt": "node scripts/pack-prebuilt.mjs",
     "test": "node --import tsx --test --test-concurrency=4 tests/*.test.ts",
     "doctor": "node bin/agent-sidecar.mjs doctor",
     "web": "node scripts/install.mjs web",
