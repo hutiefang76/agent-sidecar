@@ -1,0 +1,656 @@
+/* ==========================================================================
+   AgentSidecar（边车台）工作台样式：极简、呼吸感，100% 基于宿主 CSS 变量并兼容浅色/深色主题
+   ========================================================================== */
+
+:root {
+  --bg-primary: var(--color-background-primary, #ffffff);
+  --bg-secondary: var(--color-background-secondary, #f6f8fa);
+  --bg-tertiary: var(--color-background-tertiary, #eef1f5);
+  --bg-inverse: var(--color-background-inverse, #1f2328);
+  --text-primary: var(--color-text-primary, #1f2328);
+  --text-secondary: var(--color-text-secondary, #59636e);
+  --text-inverse: var(--color-text-inverse, #ffffff);
+  --border-primary: var(--color-border-primary, #d0d7de);
+  --border-subtle: var(--color-border-primary, #d0d7de);
+  --border-subtle: color-mix(in srgb, var(--border-primary) 55%, transparent);
+  --accent-info: var(--color-text-info, #0969da);
+  --accent-success: var(--color-text-success, #1a7f37);
+  --accent-warning: var(--color-text-warning, #9a6700);
+  --accent-danger: var(--color-text-danger, #d1242f);
+  --bg-hover: var(--bg-tertiary);
+  --bg-hover: color-mix(in srgb, var(--text-primary) 5%, var(--bg-secondary));
+  --bg-active: var(--bg-tertiary);
+  --bg-active: color-mix(in srgb, var(--accent-info) 10%, var(--bg-secondary));
+  --code-bg: var(--bg-secondary);
+  --code-bg: color-mix(in srgb, var(--text-primary) 6%, var(--bg-primary));
+  --font-main: var(--font-sans, system-ui, -apple-system, 'Segoe UI', sans-serif);
+  --font-code: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-main);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+/* 细美化滚动条 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-secondary) 28%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-secondary) 50%, transparent);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-secondary) 35%, transparent) transparent;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+}
+
+/* ------------------------------ 顶部栏 ------------------------------ */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+  min-height: 42px;
+  padding: 7px 12px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.topbar > * {
+  min-width: 0;
+}
+
+.brand {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+/* 会话隔离徽章：窄面板下可省略号截断，避免挤压右侧占比胶囊 */
+.topbar .session-scope-badge {
+  display: inline-block;
+  flex-shrink: 1;
+  max-width: 150px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.7;
+  vertical-align: middle;
+}
+
+/* 顶栏手动刷新按钮：紧凑清爽，遵循主题变量 */
+.topbar .refresh-btn {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  font-size: 11px;
+  line-height: 1.5;
+  border-radius: 7px;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.topbar .refresh-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+/* v1.6.0：刷新按钮兼任「发现新版」提示：醒目但柔和，不新增第二颗按钮 */
+.topbar .refresh-btn.has-new-version {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent-warning) 42%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-warning) 13%, var(--bg-primary));
+  color: color-mix(in srgb, var(--accent-warning) 72%, var(--text-primary));
+  font-weight: 600;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.topbar .refresh-btn.has-new-version:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-warning) 22%, var(--bg-primary));
+  border-color: color-mix(in srgb, var(--accent-warning) 62%, var(--border-subtle));
+  color: color-mix(in srgb, var(--accent-warning) 72%, var(--text-primary));
+}
+
+.topbar .refresh-btn.has-new-version:active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-warning) 30%, var(--bg-primary));
+}
+
+.pipeline-select {
+  flex: 1 1 90px;
+  min-width: 72px;
+  max-width: 200px;
+  padding: 4px 8px;
+  font-size: 12px;
+  border-radius: 8px;
+  background: var(--bg-primary);
+  border-color: var(--border-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ratio-pill {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.ratio-pill.over {
+  border-color: color-mix(in srgb, var(--accent-danger) 45%, var(--border-subtle));
+}
+
+.ratio-label {
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ratio-bar {
+  flex-shrink: 0;
+  display: flex;
+  width: 64px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--bg-tertiary);
+  overflow: hidden;
+}
+
+.ratio-bar-strong {
+  background: var(--accent-warning);
+}
+.ratio-bar-cheap {
+  background: var(--accent-success);
+}
+
+.ratio-pct {
+  font-variant-numeric: tabular-nums;
+}
+.ratio-pct strong {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.ratio-pill.over .ratio-pct strong {
+  color: var(--accent-danger);
+}
+.ratio-tok {
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+.ratio-warn {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--accent-danger);
+}
+
+/* ------------------------------ 监督告警与收尾横幅 ------------------------------ */
+.supervisor-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 6px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--accent-danger) 72%, var(--accent-warning));
+  background: color-mix(in srgb, var(--accent-danger) 8%, var(--bg-primary));
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--accent-danger) 26%, var(--border-subtle));
+}
+
+.supervisor-banner-icon {
+  flex-shrink: 0;
+  line-height: 1.45;
+}
+
+.supervisor-banner-title {
+  flex-shrink: 0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.supervisor-banner-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  opacity: 0.92;
+}
+
+/* 监督横幅「提醒主AI」紧凑按钮：一键把提醒推回主对话上下文 */
+.supervisor-banner-action {
+  flex-shrink: 0;
+  padding: 2px 9px;
+  font-size: 11px;
+  line-height: 1.5;
+  border-radius: 7px;
+  white-space: nowrap;
+  background: var(--bg-primary);
+  border-color: color-mix(in srgb, var(--accent-danger) 40%, var(--border-subtle));
+  color: color-mix(in srgb, var(--accent-danger) 72%, var(--accent-warning));
+}
+
+.supervisor-banner-action:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-danger) 10%, var(--bg-primary));
+  border-color: color-mix(in srgb, var(--accent-danger) 55%, var(--border-subtle));
+}
+
+/* 检测到已暂停子 Agent 的一键续跑提示条（温和 warning 色调，保持清爽） */
+.paused-resume-banner {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 5px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--accent-warning) 68%, var(--text-primary));
+  background: color-mix(in srgb, var(--accent-warning) 9%, var(--bg-primary));
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--accent-warning) 28%, var(--border-subtle));
+}
+
+.paused-resume-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.paused-resume-banner button {
+  flex-shrink: 0;
+  padding: 2px 9px;
+  font-size: 11px;
+  border-radius: 7px;
+}
+
+.batch-done-banner {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 5px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--accent-success) 82%, var(--text-primary));
+  background: color-mix(in srgb, var(--accent-success) 9%, var(--bg-primary));
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--accent-success) 26%, var(--border-subtle));
+}
+
+.batch-done-text {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+.batch-done-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.batch-done-auto input {
+  margin: 0;
+  padding: 0;
+  width: 12px;
+  height: 12px;
+  cursor: pointer;
+  accent-color: var(--accent-success);
+}
+
+.batch-done-banner button {
+  padding: 2px 9px;
+  font-size: 11px;
+  border-radius: 7px;
+}
+
+.batch-done-banner .batch-done-close {
+  padding: 0 4px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.batch-done-banner .batch-done-close:hover:not(:disabled) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -4px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.toast {
+  position: fixed;
+  top: 54px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  max-width: 80vw;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-primary);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--text-primary) 14%, transparent);
+  font-size: 12px;
+  text-align: center;
+  pointer-events: none;
+  animation: toast-in 0.18s ease;
+}
+
+/* ------------------------------ 主区域布局（宽屏左 DAG + 右详情 / 窄屏主从钻取） ------------------------------ */
+.scroll-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+  overscroll-behavior: contain;
+}
+
+.stream-body {
+  padding: 10px 14px 16px;
+}
+
+/* 执行流区域：为右下角「回到底部」悬浮按钮提供定位上下文 */
+.stream-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* 执行流滚动包装：回底悬浮按钮以本容器贴底定位，绝不压住底部 .composer 输入框 */
+.stream-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+.jump-bottom-btn {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  z-index: 5;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border-color: var(--border-primary);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--text-primary) 16%, transparent);
+  white-space: nowrap;
+}
+
+.jump-bottom-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent-info) 55%, var(--border-primary));
+  color: var(--accent-info);
+}
+
+.panel-body {
+  padding: 12px 14px;
+}
+
+/* ------------------------------ 基础元件 ------------------------------ */
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+button,
+select,
+input {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-family: inherit;
+  line-height: 1.4;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent-info) 55%, var(--border-primary));
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+button.primary {
+  background: var(--bg-inverse);
+  color: var(--text-inverse);
+  border-color: var(--bg-inverse);
+  font-weight: 600;
+}
+
+button.primary:hover:not(:disabled) {
+  border-color: var(--bg-inverse);
+  opacity: 0.88;
+}
+
+button.warn {
+  background: transparent;
+  border-color: var(--accent-warning);
+  border-color: color-mix(in srgb, var(--accent-warning) 55%, var(--border-primary));
+  color: var(--accent-warning);
+}
+
+button.warn:hover:not(:disabled) {
+  border-color: var(--accent-warning);
+  background: var(--bg-secondary);
+  background: color-mix(in srgb, var(--accent-warning) 8%, transparent);
+}
+
+button:focus-visible,
+select:focus-visible,
+.ev-tool-head:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent-info) 50%, transparent);
+  outline-offset: 1px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+.badge.cheap {
+  color: var(--accent-success);
+  border-color: color-mix(in srgb, var(--accent-success) 35%, transparent);
+  background: color-mix(in srgb, var(--accent-success) 9%, transparent);
+}
+.badge.standard {
+  color: var(--accent-info);
+  border-color: color-mix(in srgb, var(--accent-info) 35%, transparent);
+  background: color-mix(in srgb, var(--accent-info) 9%, transparent);
+}
+.badge.strong {
+  color: var(--accent-warning);
+  border-color: color-mix(in srgb, var(--accent-warning) 35%, transparent);
+  background: color-mix(in srgb, var(--accent-warning) 9%, transparent);
+}
+.badge.over {
+  color: var(--accent-danger);
+  border-color: color-mix(in srgb, var(--accent-danger) 35%, transparent);
+  background: color-mix(in srgb, var(--accent-danger) 9%, transparent);
+}
+
+.badge.status-running {
+  color: var(--accent-info);
+  border-color: color-mix(in srgb, var(--accent-info) 40%, transparent);
+  background: color-mix(in srgb, var(--accent-info) 10%, transparent);
+  font-weight: 600;
+}
+.badge.status-waiting_host {
+  color: var(--accent-warning);
+  border-color: color-mix(in srgb, var(--accent-warning) 40%, transparent);
+  background: color-mix(in srgb, var(--accent-warning) 10%, transparent);
+  font-weight: 600;
+}
+.badge.status-completed {
+  color: var(--accent-success);
+  border-color: color-mix(in srgb, var(--accent-success) 35%, transparent);
+  background: color-mix(in srgb, var(--accent-success) 9%, transparent);
+}
+.badge.status-failed {
+  color: var(--accent-danger);
+  border-color: color-mix(in srgb, var(--accent-danger) 40%, transparent);
+  background: color-mix(in srgb, var(--accent-danger) 10%, transparent);
+  font-weight: 600;
+}
+.badge.status-paused,
+.badge.status-aborted,
+.badge.status-queued {
+  color: var(--text-secondary);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+  background: var(--text-secondary);
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+.dot-running {
+  background: var(--accent-info);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-info) 18%, transparent);
+  animation: pulse-dot 1.3s ease-in-out infinite;
+}
+.dot-waiting_host {
+  background: var(--accent-warning);
+}
+.dot-completed {
+  background: var(--accent-success);
+}
+.dot-failed {
+  background: var(--accent-danger);
+}
+.dot-paused,
+.dot-aborted,
+.dot-queued {
+  background: var(--text-secondary);
+}
+

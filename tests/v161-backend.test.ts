@@ -68,18 +68,18 @@ function patchPipeline(
   store.savePipeline(rec);
 }
 
-/* ------------------ 测试 1：版本号统一 2.3.0 ------------------ */
+/* ------------------ 测试 1：版本号统一 2.4.0 ------------------ */
 
-test('1. v2.3.0 版本号与 package.json、plugin/plugin.json 一致', () => {
+test('1. v2.4.0 版本号与 package.json、plugin/plugin.json 一致', () => {
   const pkg = JSON.parse(
     fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
   ) as { version: string };
   const plugin = JSON.parse(
     fs.readFileSync(new URL('../plugin/plugin.json', import.meta.url), 'utf8'),
   ) as { version: string };
-  assert.equal(APP_VERSION, '2.3.0');
-  assert.equal(pkg.version, '2.3.0');
-  assert.equal(plugin.version, '2.3.0');
+  assert.equal(APP_VERSION, '2.4.0');
+  assert.equal(pkg.version, '2.4.0');
+  assert.equal(plugin.version, '2.4.0');
 });
 
 /* ------------------ 测试 2：按会话定向时间范围清理 ------------------ */

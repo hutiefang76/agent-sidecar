@@ -1,0 +1,1808 @@
+/* ==========================================================================
+   v1.3.0 前端工作台体验升级：密度切换 / 图谱全屏 / 底栏详情 / 概览与弹窗阅读
+   ========================================================================== */
+
+/* 1) DAG 顶栏 3 档信息密度切换（极简 / 标准 / 详细） */
+.dag-density-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+}
+
+.dag-density-btn {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.dag-density-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+  border-color: transparent;
+}
+
+.dag-density-btn.active {
+  background: color-mix(in srgb, var(--accent-info) 12%, var(--bg-primary));
+  border-color: color-mix(in srgb, var(--accent-info) 42%, var(--border-subtle));
+  color: var(--accent-info);
+}
+
+.dag-back-btn {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent-info) 36%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-info) 8%, var(--bg-primary));
+  color: var(--accent-info);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* 极简密度卡片：更紧凑小巧，一屏看清所有节点关系与连线 */
+.dag-density-minimal .dag-node {
+  padding: 7px 9px;
+  gap: 4px;
+  border-radius: 10px;
+}
+
+.dag-density-minimal .dag-node-kind-gate {
+  justify-content: center;
+  padding: 7px 10px;
+  border-radius: 14px;
+}
+
+.dag-density-minimal .dag-node-title {
+  font-size: 11.5px;
+}
+
+.dag-node-meta-minimal {
+  margin-top: auto;
+  gap: 5px;
+  font-size: 9.5px;
+}
+
+.dag-node-meta-minimal .dag-minimal-conclusion {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+/* 标准密度卡片：略紧凑，隐藏底栏提示，预留 1 行摘要 + 指标 */
+.dag-density-standard .dag-node {
+  padding: 8px 10px;
+  gap: 4px;
+}
+
+.dag-density-standard .dag-boss-hint {
+  display: none;
+}
+
+/* 审核通过 / 打回原因行（详细密度卡片） */
+.dag-review-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.dag-review-line.pass {
+  border-color: color-mix(in srgb, var(--accent-success) 36%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-success) 7%, var(--bg-secondary));
+}
+
+.dag-review-line.reject {
+  border-color: color-mix(in srgb, var(--accent-danger) 40%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-danger) 7%, var(--bg-secondary));
+}
+
+.dag-review-reason {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+/* 2) 详情区右栏 / 底栏切换按钮 */
+.detail-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.detail-dock-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+  border-color: color-mix(in srgb, var(--accent-info) 42%, var(--border-subtle));
+}
+
+.detail-dock-btn.bottom {
+  color: var(--accent-info);
+  border-color: color-mix(in srgb, var(--accent-info) 40%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-info) 9%, var(--bg-primary));
+}
+
+.detail-dock-btn svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+/* 3) 图谱全屏态（与详情全屏对称） */
+.unified-workspace.detail-expanded .split-pane.split-left.detail-full {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 0;
+  border-right: none;
+}
+
+.flow-expanded-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 10px 12px;
+}
+
+.dag-board-fullscreen {
+  min-height: 0;
+}
+
+/* 4) 只读长文本弹窗阅读器（TextViewerModal） */
+.text-viewer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, #0f172a 52%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.text-viewer-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(920px, 94vw);
+  max-height: 88vh;
+  min-width: 0;
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  box-shadow: 0 18px 60px color-mix(in srgb, #0f172a 35%, transparent);
+  overflow: hidden;
+}
+
+.text-viewer-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+.text-viewer-title {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12.5px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.text-viewer-head button {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.text-viewer-close {
+  color: var(--text-secondary);
+}
+
+.text-viewer-copy {
+  color: var(--accent-info);
+  border-color: color-mix(in srgb, var(--accent-info) 40%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-info) 8%, var(--bg-primary));
+}
+
+.text-viewer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  padding: 12px 14px 16px;
+  overflow: auto;
+  font-size: 12.5px;
+  line-height: 1.65;
+  overscroll-behavior: contain;
+}
+
+.text-viewer-body.mono .text-viewer-pre,
+.text-viewer-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-code);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-primary);
+}
+
+.text-viewer-images {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.text-viewer-figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.text-viewer-figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+.text-viewer-figure figcaption {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* 5) 子 Agent 详情顶部「输入 / 输出 / 诊断」结构化概览区（限高可滚，绝不挤没下方执行过程栏） */
+.agent-overview-card {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-height: 48%;
+  overflow-y: auto;
+  margin: 8px 12px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+/* 执行过程折叠栏（默认折叠，一键展开看全部对话 / 工具 / 文件改动） */
+.process-log-bar {
+  flex: 0 0 auto;
+  margin: 8px 12px 0;
+}
+
+.process-log-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.process-log-toggle:hover {
+  border-color: var(--accent-info);
+  background: var(--bg-hover);
+}
+
+.process-log-arrow {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.process-log-title {
+  font-weight: 700;
+}
+
+.process-log-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.process-log-action {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--accent-info);
+}
+
+/* 模型归属徽章：外部主 vs AgentSidecar 内部 */
+.badge-external-model {
+  background: color-mix(in srgb, var(--accent-info) 12%, transparent);
+  color: var(--accent-info);
+  border-color: color-mix(in srgb, var(--accent-info) 30%, transparent);
+}
+
+.badge-internal-model {
+  background: color-mix(in srgb, var(--accent-ok) 12%, transparent);
+  color: var(--accent-ok);
+  border-color: color-mix(in srgb, var(--accent-ok) 30%, transparent);
+}
+
+.agent-overview-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 6px;
+  min-width: 0;
+}
+
+.agent-overview-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.agent-overview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.overview-btn {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.overview-btn:hover:not(:disabled) {
+  color: var(--accent-info);
+  border-color: color-mix(in srgb, var(--accent-info) 42%, var(--border-subtle));
+}
+
+.overview-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+}
+
+.overview-block-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.overview-block-tag {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.7;
+  white-space: nowrap;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+
+.overview-block-tag.input {
+  color: var(--accent-info);
+  border-color: color-mix(in srgb, var(--accent-info) 36%, transparent);
+  background: color-mix(in srgb, var(--accent-info) 10%, transparent);
+}
+
+.overview-block-tag.output {
+  color: var(--accent-success);
+  border-color: color-mix(in srgb, var(--accent-success) 36%, transparent);
+  background: color-mix(in srgb, var(--accent-success) 10%, transparent);
+}
+
+.overview-block-text {
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: pointer;
+}
+
+.overview-block-text.collapsed {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.overview-block-text.expanded {
+  max-height: 260px;
+  overflow: auto;
+}
+
+.overview-review-reason {
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.overview-review-reason.pass {
+  color: var(--accent-success);
+  background: color-mix(in srgb, var(--accent-success) 8%, var(--bg-primary));
+  border: 1px solid color-mix(in srgb, var(--accent-success) 32%, var(--border-subtle));
+}
+
+.overview-review-reason.reject {
+  color: var(--accent-danger);
+  background: color-mix(in srgb, var(--accent-danger) 8%, var(--bg-primary));
+  border: 1px solid color-mix(in srgb, var(--accent-danger) 36%, var(--border-subtle));
+}
+
+/* v2.2.2：原「概览区内重复失败诊断卡」已彻底删除，整页仅保留上方唯一一份 .fail-diag-card */
+
+/* 详情头部审核原因短摘要 */
+.detail-review-reason {
+  color: var(--text-secondary);
+}
+
+.detail-review-reason.pass {
+  color: color-mix(in srgb, var(--accent-success) 72%, var(--text-secondary));
+}
+
+.detail-review-reason.reject {
+  color: color-mix(in srgb, var(--accent-danger) 78%, var(--text-secondary));
+}
+
+/* 6) 同名门禁 / 同重试链分 Tab */
+.attempt-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 6px 12px 0;
+}
+
+.attempt-tab {
+  flex-shrink: 0;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.attempt-tab:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--accent-info) 42%, var(--border-subtle));
+  background: var(--bg-hover);
+}
+
+.attempt-tab.pass {
+  color: var(--accent-success);
+  border-color: color-mix(in srgb, var(--accent-success) 36%, var(--border-subtle));
+}
+
+.attempt-tab.fail {
+  color: var(--accent-danger);
+  border-color: color-mix(in srgb, var(--accent-danger) 40%, var(--border-subtle));
+}
+
+.attempt-tab.active {
+  background: color-mix(in srgb, var(--accent-info) 12%, var(--bg-primary));
+  border-color: var(--accent-info);
+  color: var(--accent-info);
+  font-weight: 700;
+}
+
+.attempt-tab.pass.active {
+  background: color-mix(in srgb, var(--accent-success) 12%, var(--bg-primary));
+  border-color: var(--accent-success);
+  color: var(--accent-success);
+}
+
+.attempt-tab.fail.active {
+  background: color-mix(in srgb, var(--accent-danger) 12%, var(--bg-primary));
+  border-color: var(--accent-danger);
+  color: var(--accent-danger);
+}
+
+/* 7) 门禁详情（命令 / 退出码 / 耗时 / 目标 Agent / 完整输出日志） */
+.gate-detail-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-bottom: 12px;
+}
+
+.gate-detail-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 10px 12px 0;
+}
+
+.gate-detail-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent-info) 28%, var(--border-subtle));
+  background: var(--bg-secondary);
+}
+
+.gate-detail-row {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.gate-detail-key {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  line-height: 1.7;
+}
+
+.gate-detail-command {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-code);
+  font-size: 10.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.gate-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 6px;
+  min-width: 0;
+}
+
+.gate-detail-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 5px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+}
+
+.gate-detail-metric span {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.gate-detail-metric strong {
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.gate-detail-metric strong.ok {
+  color: var(--accent-success);
+}
+
+.gate-detail-metric strong.bad {
+  color: var(--accent-danger);
+}
+
+.gate-detail-targets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.gate-target-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gate-target-chip {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent-info) 34%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-info) 7%, var(--bg-primary));
+  color: var(--text-primary);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.gate-target-chip:hover:not(:disabled) {
+  border-color: var(--accent-info);
+  color: var(--accent-info);
+}
+
+.gate-target-count {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.gate-output-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.gate-output-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.gate-output-block {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 280px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-code);
+  font-size: 10.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.gate-output-block.fail {
+  border-color: color-mix(in srgb, var(--accent-danger) 55%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-danger) 6%, var(--bg-primary));
+  color: color-mix(in srgb, var(--accent-danger) 42%, var(--text-primary));
+}
+
+.gate-detail-hint {
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* 8) 内部主 Agent「调度指令清单」 */
+.boss-dispatch-panel {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 10px 12px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--accent-warning) 44%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-warning) 5%, var(--bg-secondary));
+}
+
+.boss-dispatch-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+
+.boss-dispatch-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.boss-dispatch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.boss-dispatch-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+}
+
+.boss-dispatch-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.boss-dispatch-main:hover .boss-dispatch-name {
+  color: var(--accent-info);
+}
+
+.boss-dispatch-name {
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.boss-dispatch-phase {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent-info) 26%, transparent);
+  background: color-mix(in srgb, var(--accent-info) 10%, transparent);
+  color: var(--accent-info);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+.boss-dispatch-cmd {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.boss-dispatch-cmd-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+/* 9) 底栏详情宽屏适配微调 */
+.detail-dock-bottom.dock-wide .unified-upper {
+  background: var(--bg-primary);
+}
+
+.detail-dock-bottom.dock-wide .unified-detail {
+  background: var(--bg-primary);
+}
+
+@media (max-width: 959px) {
+  .text-viewer-backdrop {
+    padding: 10px;
+  }
+  .agent-overview-card,
+  .boss-dispatch-panel,
+  .gate-detail-wrap {
+    margin: 8px 8px 0;
+  }
+}
+
+/* ================== v1.4.0 图层级 / 边聚焦降噪 / 门禁链徽标 / 悬浮详情抽屉 / 7 天静默红点 ================== */
+
+/* 1) 严格图层层级：band(0) < 边 svg 与普通标签(1) < 聚焦边标签(2) < 节点卡片(3) < 选中节点(4) */
+.dag-edges-svg {
+  z-index: 1;
+}
+
+.dag-node {
+  z-index: 3;
+}
+
+.dag-node-active,
+.dag-node.active {
+  z-index: 4;
+}
+
+.dag-edge-label {
+  z-index: 1;
+}
+
+.dag-edge-label.dag-edge-focused {
+  z-index: 2;
+}
+
+/* 2) 选中 / 悬停聚焦上下游边：高亮 + 显示标签；无关边淡化并隐藏标签 */
+.dag-edge-focused {
+  opacity: 1;
+  stroke-width: 2.8;
+  filter: drop-shadow(
+    0 0 2px color-mix(in srgb, var(--accent-info) 38%, transparent)
+  );
+}
+
+.dag-edge-dimmed {
+  opacity: 0.16;
+}
+
+.dag-edge-label.dag-edge-dimmed {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* 3) 同名门禁折叠代表卡徽标（点击原地横向展开一排，再点收起） */
+.dag-gate-chain-btn {
+  flex-shrink: 0;
+  width: 100%;
+  margin-top: auto;
+  padding: 2px 7px;
+  border-radius: 7px;
+  border: 1px dashed color-mix(in srgb, var(--accent-info) 52%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-info) 9%, var(--bg-primary));
+  color: color-mix(in srgb, var(--accent-info) 78%, var(--text-primary));
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.dag-gate-chain-btn:hover {
+  background: color-mix(in srgb, var(--accent-info) 16%, var(--bg-primary));
+  border-color: var(--accent-info);
+}
+
+/* 4) 全屏图谱双击节点弹出的悬浮详情抽屉（宽度 min(580px, 86vw)，右侧滑出） */
+.flow-float-detail-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  background: color-mix(in srgb, #0f172a 46%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.flow-float-detail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(580px, 86vw);
+  max-width: 86vw;
+  height: 100%;
+  max-height: 100vh;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  box-shadow: -18px 0 48px color-mix(in srgb, #0f172a 40%, transparent);
+  animation: flow-float-slide-in 0.18s ease-out;
+}
+
+.flow-float-detail-head.split-detail-head {
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+.flow-float-detail-head .flow-float-close {
+  flex-shrink: 0;
+  margin-left: auto;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.flow-float-detail-head .flow-float-close:hover {
+  color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--accent-danger) 48%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-danger) 8%, var(--bg-primary));
+}
+
+.flow-float-detail > .split-detail-tabs {
+  flex: 0 0 auto;
+}
+
+.flow-float-detail > .stream-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.flow-float-detail > .scroll-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+@keyframes flow-float-slide-in {
+  from {
+    transform: translateX(28px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+/* 5) 总控 CLI 提示徽标：改为极克制的柔和灰蓝小圆点，绝不显示刺眼大红底数字 */
+.console-badge.console-badge-dot {
+  min-width: 8px;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, #8aa4c8 82%, var(--bg-primary));
+  box-shadow: 0 0 0 2px color-mix(in srgb, #8aa4c8 16%, transparent);
+  color: transparent;
+  font-size: 0;
+  line-height: 0;
+}
+
+/* ==========================================================================
+   v1.5.0：主会话 1 : N 流水线二级分层呈现（顶栏胶囊 + 流水线选择器 + 左栏迷你快切）
+   ========================================================================== */
+
+/* 顶栏「主会话胶囊 / 本会话流水线 (N)」二级分层切换条 */
+.session-pipeline-switch {
+  flex: 1 1 180px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.session-pill {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 260px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.session-pill-host {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-info) 12%, var(--bg-secondary));
+  color: var(--accent-info);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.65;
+  white-space: nowrap;
+}
+
+.session-pill-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* v1.5.1：顶栏主会话胶囊内的 Harness 短 ID（宽屏可见，hover 完整 ID） */
+.session-pill-id {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-family: var(--font-code, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: 9.5px;
+  line-height: 1.65;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.session-pipeline-sep {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  opacity: 0.6;
+  font-size: 12px;
+}
+
+.session-pipeline-count {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.session-pipeline-switch .pipeline-select {
+  flex: 0 1 200px;
+  min-width: 96px;
+  max-width: 200px;
+}
+
+/* 左侧 .agent-rail 顶部「本会话流水线」迷你快切区 */
+.agent-rail-session-pipelines {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 6px 6px;
+  padding: 5px 6px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  min-width: 0;
+}
+
+.agent-rail-session-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agent-rail-session-head:hover {
+  color: var(--accent-info);
+}
+
+.agent-rail-session-arrow {
+  flex-shrink: 0;
+  font-size: 10px;
+}
+
+.agent-rail-session-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-rail-session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 150px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.agent-rail-session-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agent-rail-session-item:hover {
+  background: var(--bg-hover);
+  border-color: color-mix(in srgb, var(--accent-info) 38%, var(--border-subtle));
+}
+
+.agent-rail-session-item.active {
+  border-color: var(--accent-info);
+  background: color-mix(in srgb, var(--accent-info) 10%, var(--bg-primary));
+}
+
+.agent-rail-session-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.agent-rail-session-status {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .session-pipeline-count {
+    display: none;
+  }
+  .session-pill {
+    max-width: 140px;
+  }
+  .session-pill-id {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .session-pill {
+    max-width: 96px;
+  }
+  .session-pipeline-sep {
+    display: none;
+  }
+  .session-pipeline-switch .pipeline-select {
+    flex: 1 1 96px;
+    min-width: 72px;
+    max-width: 130px;
+  }
+}
+
+/* ==========================================================================
+   v1.6.1：顶栏状态栏改版（总控/工作台严格分离；空态与全屏态按需隐藏无效控件）
+   统一按钮高度与间距，窄屏不换行挤压变形
+   ========================================================================== */
+.topbar {
+  gap: 6px;
+}
+
+.topbar .brand,
+.topbar .console-btn,
+.topbar .refresh-btn,
+.topbar .detail-dock-btn,
+.topbar .panel-visibility-switch {
+  flex-shrink: 0;
+}
+
+.topbar .session-pipeline-switch,
+.topbar .pipeline-title {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.topbar .console-btn,
+.topbar .refresh-btn,
+.topbar .detail-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.topbar .detail-dock-btn {
+  gap: 4px;
+}
+
+.topbar .panel-visibility-switch {
+  height: 26px;
+  padding: 1px 2px;
+}
+
+.topbar .panel-visibility-btn {
+  width: 24px;
+  height: 22px;
+}
+
+@media (max-width: 900px) {
+  .topbar .session-pipeline-switch {
+    gap: 4px;
+  }
+}
+
+@media (max-width: 760px) {
+  .topbar {
+    gap: 4px;
+    min-height: 38px;
+    padding: 6px 8px;
+  }
+  .topbar .brand {
+    font-size: 12px;
+  }
+  .topbar .console-btn,
+  .topbar .refresh-btn,
+  .topbar .detail-dock-btn {
+    height: 24px;
+    padding: 0 7px;
+    font-size: 10.5px;
+  }
+  .topbar .detail-dock-btn span {
+    display: none;
+  }
+  .topbar .panel-visibility-switch {
+    height: 24px;
+    padding: 1px;
+  }
+  .topbar .panel-visibility-btn {
+    width: 22px;
+    height: 20px;
+  }
+  .topbar .session-pipeline-switch {
+    flex: 1 1 80px;
+    gap: 4px;
+  }
+  .topbar .session-pill {
+    max-width: 120px;
+  }
+  .topbar .session-pipeline-switch .pipeline-select {
+    flex: 0 1 130px;
+    min-width: 80px;
+    max-width: 140px;
+  }
+}
+
+@media (max-width: 560px) {
+  .topbar .brand {
+    font-size: 11px;
+  }
+  .topbar .session-pipeline-switch {
+    flex: 1 1 60px;
+  }
+  .topbar .refresh-btn.has-new-version {
+    max-width: 112px;
+    padding: 0 5px;
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* ==========================================================================
+   v2.0.0 AgentSidecar（边车台）新增视觉：
+   品牌副文案 / 右侧同屏跟随药丸 / Codex 跟随地址复制条 / CLI 安装提示 / 首次空态引导
+   ========================================================================== */
+
+.topbar .brand-sub {
+  margin-left: 6px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  opacity: 0.85;
+}
+
+.topbar .follow-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  font-size: 11px;
+  line-height: 1.5;
+  border-radius: 999px;
+  white-space: nowrap;
+  cursor: pointer;
+  font-weight: 600;
+  border: 1px solid color-mix(in srgb, var(--accent-success) 42%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-success) 12%, var(--bg-primary));
+  color: color-mix(in srgb, var(--accent-success) 78%, var(--text-primary));
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.topbar .follow-pill:hover {
+  background: color-mix(in srgb, var(--accent-success) 20%, var(--bg-primary));
+}
+
+.topbar .follow-pill.paused {
+  border-color: var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+}
+
+.topbar .follow-pill.paused:hover {
+  color: var(--text-primary);
+}
+
+.gc-follow-copy-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+.gc-follow-copy-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+
+.gc-follow-copy-text .gc-muted {
+  font-size: 10.5px;
+}
+
+.gc-follow-copy-btn {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  font-size: 11px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.gc-cli-state-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.7;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.gc-cli-state-badge.installed {
+  color: var(--accent-success);
+  border: 1px solid color-mix(in srgb, var(--accent-success) 32%, transparent);
+  background: color-mix(in srgb, var(--accent-success) 10%, transparent);
+}
+
+.gc-cli-state-badge.missing {
+  color: var(--accent-warning);
+  border: 1px solid color-mix(in srgb, var(--accent-warning) 36%, transparent);
+  background: color-mix(in srgb, var(--accent-warning) 10%, transparent);
+}
+
+.gc-status-light.missing {
+  background: var(--accent-warning);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-warning) 16%, transparent);
+}
+
+.gc-install-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.gc-install-hint-label {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.gc-install-hint-code {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--code-bg);
+  color: var(--text-secondary);
+  font-family: var(--font-code);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+
+.gc-copy-install-btn {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  font-size: 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.sidecar-onboarding-card {
+  width: 100%;
+  max-width: 560px;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sidecar-onboarding-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.sidecar-onboarding-cmds {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sidecar-onboarding-cmd-label {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.sidecar-onboarding-cmd {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--code-bg);
+  font-family: var(--font-code);
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.sidecar-onboarding-copy {
+  padding: 2px 8px;
+  font-size: 10.5px;
+  border-radius: 7px;
+}
+
+.sidecar-onboarding-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 560px) {
+  .topbar .brand-sub {
+    display: none;
+  }
+  .topbar .follow-pill {
+    padding: 2px 7px;
+    font-size: 10px;
+  }
+}
+
+/* ------------------------------ v2.2.0 门禁分层徽标 ------------------------------ */
+/* build=构建检查（温和灰蓝） / regression=历史回归（清爽绿青） / functional=功能验收（醒目紫靛） / check=常规检查（低调中性灰） */
+.gate-kind-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+.gate-kind-badge.gate-kind-build {
+  color: #3b6ea5;
+  border-color: color-mix(in srgb, #3b6ea5 36%, var(--border-subtle));
+  background: color-mix(in srgb, #3b6ea5 10%, var(--bg-primary));
+  font-weight: 600;
+}
+
+.gate-kind-badge.gate-kind-regression {
+  color: #0f766e;
+  border-color: color-mix(in srgb, #0f766e 38%, var(--border-subtle));
+  background: color-mix(in srgb, #0f766e 10%, var(--bg-primary));
+  font-weight: 600;
+}
+
+.gate-kind-badge.gate-kind-functional {
+  color: #6d28d9;
+  border-color: color-mix(in srgb, #6d28d9 44%, var(--border-subtle));
+  background: color-mix(in srgb, #6d28d9 12%, var(--bg-primary));
+  font-weight: 700;
+}
+
+.gate-kind-badge.gate-kind-check {
+  color: var(--text-secondary);
+  border-color: var(--border-subtle);
+  background: var(--bg-tertiary);
+  font-weight: 600;
+}
+
+.dag-node-head .gate-kind-badge {
+  padding: 0 5px;
+  font-size: 9px;
+}
+
+.dag-node-title-row .gate-kind-badge {
+  padding: 0 5px;
+  font-size: 8.5px;
+}
+
+.gate-detail-metric .gate-kind-badge {
+  font-size: 10px;
+  align-self: flex-start;
+}
+
+.dag-edge-label.dag-edge-label-gate-verify {
+  border-color: color-mix(in srgb, #0f766e 48%, var(--border-subtle));
+  color: #0f766e;
+  background: color-mix(in srgb, #0f766e 8%, var(--bg-primary));
+  font-weight: 600;
+}
+
+/* ------------------------------ v2.2.0 缺历史回归 / 功能验收的柔和琥珀提示 ------------------------------ */
+.gate-coverage-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 5px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--accent-warning) 70%, var(--text-primary));
+  background: color-mix(in srgb, var(--accent-warning) 8%, var(--bg-primary));
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--accent-warning) 24%, var(--border-subtle));
+}
+
+.gate-coverage-notice-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent-warning) 78%, transparent);
+}
+
+.gate-coverage-notice-text {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.gate-coverage-hint {
+  margin-bottom: 5px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid
+    color-mix(in srgb, var(--accent-warning) 26%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-warning) 7%, var(--bg-primary));
+  color: color-mix(in srgb, var(--accent-warning) 72%, var(--text-primary));
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+/* ==========================================================================
+   v2.2.2：活跃中（running）主焦点高亮 + 非活跃节点灰化降噪
+   - 仅当流水线存在 running 节点（hasRunningNodes）时才挂类；
+   - 全部节点收尾后不挂类，自动恢复正常全彩，方便整体复盘；
+   - DAG 卡片（.dag-node-*）与左侧节点列表（.rail-item-*）同步生效。
+   ========================================================================== */
+@keyframes v222-active-focus-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-info) 22%, transparent),
+      0 0 8px color-mix(in srgb, var(--accent-info) 14%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-info) 34%, transparent),
+      0 0 16px color-mix(in srgb, var(--accent-info) 30%, transparent);
+  }
+}
+
+/* DAG 卡片：正在干活的 running 节点 —— 100% 全彩 + 醒目活跃边框 + 柔和呼吸动效 */
+.dag-node.dag-node-active-focus {
+  opacity: 1;
+  filter: none;
+  border-color: var(--accent-info) !important;
+  background: color-mix(in srgb, var(--accent-info) 11%, var(--bg-primary));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-info) 30%, transparent),
+    0 0 14px color-mix(in srgb, var(--accent-info) 22%, transparent);
+  animation: v222-active-focus-breathe 1.9s ease-in-out infinite;
+  z-index: 5;
+}
+
+/* DAG 卡片：非活跃节点灰化降噪（悬停 / 选中平滑恢复 opacity: 1; filter: none） */
+.dag-node.dag-node-inactive-dim {
+  opacity: 0.6;
+  filter: grayscale(48%);
+  background: color-mix(in srgb, var(--text-secondary) 5%, var(--bg-secondary));
+  transition: opacity 0.18s ease, filter 0.18s ease, background 0.15s ease,
+    border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.dag-node.dag-node-inactive-dim:hover,
+.dag-node.dag-node-inactive-dim.is-selected,
+.dag-node.dag-node-inactive-dim.dag-node-active {
+  opacity: 1;
+  filter: none;
+}
+
+.dag-node.dag-node-inactive-dim.dag-node-active,
+.dag-node.dag-node-inactive-dim.is-selected {
+  background: color-mix(in srgb, var(--accent-info) 8%, var(--bg-primary));
+}
+
+/* DAG 卡片：失败节点保留轻微醒目红边提示，但明显弱于 running 主焦点 */
+.dag-node.dag-node-failed-muted {
+  opacity: 0.84;
+  border-color: color-mix(in srgb, var(--accent-danger) 46%, var(--border-subtle));
+  transition: opacity 0.18s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dag-node.dag-node-failed-muted:hover,
+.dag-node.dag-node-failed-muted.is-selected,
+.dag-node.dag-node-failed-muted.dag-node-active {
+  opacity: 1;
+  border-color: var(--accent-danger);
+}
+
+/* 左侧节点列表：正在干活的 running 节点 —— 全彩 + 醒目活跃边框 + 柔和呼吸动效 */
+.agent-rail-item.rail-item-active-focus {
+  opacity: 1;
+  filter: none;
+  border-color: var(--accent-info);
+  background: color-mix(in srgb, var(--accent-info) 11%, var(--bg-primary));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-info) 24%, transparent);
+  animation: v222-active-focus-breathe 1.9s ease-in-out infinite;
+}
+
+/* 左侧节点列表：非活跃节点灰化降噪（悬停 / 选中平滑恢复 opacity: 1; filter: none） */
+.agent-rail-item.rail-item-inactive-dim {
+  opacity: 0.6;
+  filter: grayscale(48%);
+  background: color-mix(in srgb, var(--text-secondary) 5%, var(--bg-primary));
+  transition: opacity 0.18s ease, filter 0.18s ease, background 0.15s ease,
+    border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.agent-rail-item.rail-item-inactive-dim:hover,
+.agent-rail-item.rail-item-inactive-dim.is-selected,
+.agent-rail-item.rail-item-inactive-dim.active {
+  opacity: 1;
+  filter: none;
+}
+
+/* 左侧节点列表：失败节点保留轻微红边提示，明显弱于 running 主焦点 */
+.agent-rail-item.rail-item-failed-muted {
+  opacity: 0.84;
+  border-color: color-mix(in srgb, var(--accent-danger) 38%, var(--border-subtle));
+}
+
+.agent-rail-item.rail-item-failed-muted:hover,
+.agent-rail-item.rail-item-failed-muted.is-selected,
+.agent-rail-item.rail-item-failed-muted.active {
+  opacity: 1;
+  border-color: var(--accent-danger);
+}

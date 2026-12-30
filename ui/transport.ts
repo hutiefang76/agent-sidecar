@@ -164,6 +164,25 @@ export type GateCheckResultV120 = GateCheckResult & GateCheckResultV120Extras;
 export const SCOPED_CONV_STORAGE_KEY = 'pinhaofan_scoped_conv_id';
 
 /**
+ * v2.4.0：读取 URL 查询参数 conversationId（兼容 conversation 别名）。
+ * URL 带该参数时，当前浏览器标签页自动永久锁定到该主会话（多窗口并行不串台）。
+ */
+export function readUrlLockedConversationId(): string | undefined {
+  try {
+    if (typeof window === 'undefined') return undefined;
+    const params = new URLSearchParams(window.location.search || '');
+    const raw = (
+      params.get('conversationId') ??
+      params.get('conversation') ??
+      ''
+    ).trim();
+    return raw || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * v2.0.0：右侧同屏自动跟随模式快照选项。
  * 传入 `followHost`（codex / antigravity）时 HTTP 通道请求
  * `/api/snapshot?host=<followHost>&follow=1`，自动跟随该宿主最新活跃流水线。
@@ -173,8 +192,10 @@ export interface SnapshotFetchOptions {
   follow?: boolean;
 }
 
-/** 读取本面板持久化的宿主会话绑定（容错无痕/禁存储环境） */
+/** 读取本面板持久化的宿主会话绑定（URL 级会话锁定优先级最高；容错无痕/禁存储环境） */
 export function readStoredScopedConvId(): string | undefined {
+  const urlLocked = readUrlLockedConversationId();
+  if (urlLocked) return urlLocked;
   try {
     const value = window.sessionStorage.getItem(SCOPED_CONV_STORAGE_KEY);
     return value && value.trim() ? value.trim() : undefined;
@@ -244,30 +265,54 @@ function withHttpAuthHeaders(
 let followRuntimeHost: string | undefined;
 let followRuntimeRequested = false;
 let followRuntimeActive = false;
+/** v2.4.0：URL 级会话锁定（存在时所有快照请求强制带上该 conversationId 并严格隔离） */
+let lockedRuntimeConversationId: string | undefined;
 
 /**
  * 由 App 壳层同步跟随状态：
  * - host 为空 → 退出跟随模式（普通工作台）；
  * - active=true → 跟随 host 最新活跃流水线；
- * - active=false 且 host 存在 → 已暂停跟随（固定查看某条流水线，SSE 不抢覆盖，由轮询刷新）。
+ * - active=false 且 host 存在 → 已暂停跟随（固定查看某条流水线，SSE 不抢覆盖，由轮询刷新）；
+ * - lockedConversationId 存在 → URL 级会话锁定，优先按该主会话严格隔离。
  */
-export function setFollowRuntimeState(host: string | undefined, active: boolean): void {
+export function setFollowRuntimeState(
+  host: string | undefined,
+  active: boolean,
+  lockedConversationId?: string,
+): void {
   const trimmed = (host ?? '').trim();
   followRuntimeHost = trimmed || undefined;
   followRuntimeRequested = Boolean(followRuntimeHost);
   followRuntimeActive = Boolean(followRuntimeHost) && active;
+  const locked = (lockedConversationId ?? '').trim();
+  lockedRuntimeConversationId = locked || undefined;
 }
 
 export function getFollowRuntimeState(): {
   host?: string;
   requested: boolean;
   active: boolean;
+  lockedConversationId?: string;
 } {
   return {
     ...(followRuntimeHost ? { host: followRuntimeHost } : {}),
     requested: followRuntimeRequested,
     active: followRuntimeActive,
+    ...(lockedRuntimeConversationId
+      ? { lockedConversationId: lockedRuntimeConversationId }
+      : {}),
   };
+}
+
+/** v2.4.0：解析当前标签页的会话锁定（运行时同步值优先，其次直接读 URL 查询参数） */
+function resolveLockedConversationId(): string | undefined {
+  return getFollowRuntimeState().lockedConversationId ?? readUrlLockedConversationId();
+}
+
+/** 规范化跟随宿主参数：仅接受 codex / antigravity，其余一律视为未指定 */
+function normalizeFollowHostValue(value?: string): string {
+  const host = (value ?? '').trim().toLowerCase();
+  return host === 'codex' || host === 'antigravity' ? host : '';
 }
 
 /** 读取 HTTP 桥 SSE 流地址（token 以查询参数形式携带） */
@@ -1103,13 +1148,19 @@ class HttpWorkbenchTransport implements WorkbenchTransport {
     onSnapshot: (snap: WorkbenchSnapshot) => void,
   ): Promise<UiHostCapabilities> {
     const follow = getFollowRuntimeState();
-    const storedConvId = follow.host ? undefined : readStoredScopedConvId();
+    const lockedConvId = resolveLockedConversationId();
+    const storedConvId =
+      follow.host && !lockedConvId ? undefined : readStoredScopedConvId();
     // 修复 Web 镜像永久空白：浏览器直接打开 Web 镜像时没有会话绑定，不能传严格会话作用域
     // v2.0.0：跟随模式下请求 /api/snapshot?host=<host>&follow=1，忽略单会话绑定
-    const initial =
-      follow.host && follow.active
+    // v2.4.0：URL 级 conversationId 锁定时，强制只按该主会话严格隔离拉取
+    const initial = lockedConvId
+      ? await this.fetchSnapshot(undefined, 0, lockedConvId, true, {
+          follow: false,
+        })
+      : follow.host && follow.active
         ? await this.fetchSnapshot(undefined, 0, undefined, false, {
-            followHost: follow.host,
+            followHost: normalizeFollowHostValue(follow.host),
           })
         : await this.fetchSnapshot(
             undefined,
@@ -1122,12 +1173,23 @@ class HttpWorkbenchTransport implements WorkbenchTransport {
       const es = new EventSource(buildHttpStreamUrl());
       es.onmessage = async () => {
         try {
+          const lockedConv = resolveLockedConversationId();
+          if (lockedConv) {
+            // v2.4.0：URL 级会话锁定，SSE 推送始终带锁定 conversationId 严格拉取，绝不被同宿主其他窗口或 Antigravity 切走
+            onSnapshot(
+              await this.fetchSnapshot(undefined, 0, lockedConv, true, {
+                follow: false,
+              }),
+            );
+            return;
+          }
           const state = getFollowRuntimeState();
           if (state.host && state.active) {
-            // v2.0.0：跟随 Codex/Antigravity 同屏自动切到最新活跃流水线
+            // v2.0.0：跟随 Codex/Antigravity 同屏自动切到最新活跃流水线；
+            // v2.1.2：始终携带 followHost 请求，严格锁定该宿主，绝不被 Antigravity 推送切走
             onSnapshot(
               await this.fetchSnapshot(undefined, 0, undefined, false, {
-                followHost: state.host,
+                followHost: normalizeFollowHostValue(state.host),
               }),
             );
             return;
@@ -1163,30 +1225,36 @@ class HttpWorkbenchTransport implements WorkbenchTransport {
     strictSessionScope?: boolean,
     options?: SnapshotFetchOptions,
   ): Promise<WorkbenchSnapshot> {
+    const lockedConvId = resolveLockedConversationId();
+    const effectiveConversationId = lockedConvId || conversationId;
+    const effectiveStrict = lockedConvId ? true : strictSessionScope;
     const q = new URLSearchParams();
     if (pipelineId) q.set('pipelineId', pipelineId);
     if (sinceSeq > 0) q.set('sinceSeq', String(sinceSeq));
-    if (conversationId) q.set('conversationId', conversationId);
-    if (strictSessionScope) q.set('strictSessionScope', '1');
-    // v2.0.0：显式 followHost 优先；未指定 pipelineId/会话时若跟随运行时处于激活态自动附带
+    if (effectiveConversationId) q.set('conversationId', effectiveConversationId);
+    if (effectiveStrict) q.set('strictSessionScope', '1');
+    // v2.0.0：显式 followHost 优先（规范化合法宿主，严格锁定该宿主）；
+    // 未指定 pipelineId/会话时若跟随运行时处于激活态自动附带（绝不被其他宿主推送切走）
+    // v2.4.0：存在 URL 级会话锁定时禁止附带 host/follow，确保严格按 conversationId 隔离（优先于 follow=1）
     const followState = getFollowRuntimeState();
-    const followHost = (() => {
-      const explicit =
-        typeof options?.followHost === 'string'
-          ? options.followHost.trim()
-          : '';
-      if (explicit) return explicit;
-      if (
-        options?.follow === false ||
-        pipelineId ||
-        conversationId ||
-        strictSessionScope ||
-        !followState.active
-      ) {
-        return '';
-      }
-      return followState.host ?? '';
-    })();
+    const followHost = lockedConvId
+      ? ''
+      : (() => {
+          const explicit = normalizeFollowHostValue(
+            typeof options?.followHost === 'string' ? options.followHost : '',
+          );
+          if (explicit) return explicit;
+          if (
+            options?.follow === false ||
+            pipelineId ||
+            effectiveConversationId ||
+            effectiveStrict ||
+            !followState.active
+          ) {
+            return '';
+          }
+          return normalizeFollowHostValue(followState.host);
+        })();
     if (followHost) {
       q.set('host', followHost);
       q.set('follow', '1');

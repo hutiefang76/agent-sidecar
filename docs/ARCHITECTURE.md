@@ -1,7 +1,7 @@
 # AgentSidecar（边车台）：架构设计、模块契约与安全规范
 
-> 版本：v2.3.0  
-> 本文档是 AgentSidecar（`agent-sidecar`，历史名 `agent-pinhaofan`）唯一权威的架构设计、模块契约与安全规范参考文档，沉淀 Phase 1 ~ Phase 9 与 v2.0.0 ~ v2.3.0 的全部现行设计。接口与行为均以 `src/` 源码为准；本文件与 `README.md`、`INSTALL.md`、`plugin/` 下规则或 Skill 如有出入，以本文件与源码为准。
+> 版本：v2.4.0  
+> 本文档是 AgentSidecar（`agent-sidecar`，历史名 `agent-pinhaofan`）唯一权威的架构设计、模块契约与安全规范参考文档，沉淀 Phase 1 ~ Phase 9 与 v2.0.0 ~ v2.4.0 的全部现行设计。接口与行为均以 `src/` 源码为准；本文件与 `README.md`、`INSTALL.md`、`plugin/` 下规则或 Skill 如有出入，以本文件与源码为准。
 
 ## 目录
 
@@ -99,16 +99,31 @@ flowchart LR
 - **Skill 更名**：新增 `plugin/skills/sidecar/SKILL.md`（完整操作手册）；`plugin/skills/pinhaofan/SKILL.md` 精简为兼容重定向提示，避免旧习惯失效。
 - **开源面向**：重写 `README.md` / `INSTALL.md`，新增 MIT `LICENSE`，`.gitignore` 忽略 `.workflow/`、`.tmp/`、`node_modules/`、`*.log`；文档与脚本不含任何个人路径、个人用户名、私人项目名、内网地址或真实 Token。
 
-### 1.5 v2.3.0 模块化目录结构
+### 1.5 v2.3.0 + v2.4.0 模块化目录与完整文件清单
 
-v2.3.0 将总控与编排核心按职责拆分为高内聚子模块，对外导出与既有交互保持 100% 兼容：
+v2.3.0 起将总控与编排核心按职责拆分为高内聚子模块，v2.4.0 完成全部模块化拆分与 CLI 原地热升级，对外导出与既有交互保持 100% 兼容：
 
-| 目录 / 文件 | 职责与组成 |
+| 目录 / 文件 | 职责与完整组成 |
 | --- | --- |
-| `src/core/orchestrator/` | 编排内核按职责拆分的模块目录：状态机与生命周期、派发/等待/门禁交接、Boss 自适应与失败根因诊断支撑；保持既有编排器导出契约 |
-| `ui/components/` | 工作台通用 UI 组件目录：复用型交互组件（节点/门禁/诊断辅助）按职责独立维护 |
-| `ui/console/` | 总控台 Tab 与共享工具：`SessionsMasterDetailTab.tsx`（全部会话主从两栏 / Harness 筛选 / 三级排序 / 按会话定向清理）、`LocalAdaptersTab.tsx`（本机 Agent 矩阵 / 一键接入 / 安装命令复制 / Codex 同屏跟随地址）、`WorkflowPresetsPanel.tsx`（5 套内置流程谱系 / 拖拽编排 / 最多 5 套个人配置 / 一键恢复默认）、`shared.ts`（格式化、配置归一化与复制兜底） |
+| `src/core/orchestrator/`（8 个子模块） | `retry-policy.ts`（失败诊断与自动续跑 / 重试策略、失败升级路由）、`digest-builder.ts`（子 Agent / 流水线高压缩比交接简报）、`host-focus.ts`（宿主会话焦点绑定、活跃节点聚焦与灰化判定）、`boss-coordinator.ts`（双模式内部老大直聊、方案派发与终审回流）、`gate-runner.ts`（0-Token 门禁执行与四层门禁分层）、`autonomous-loop.ts`（0-Token 自治闭环：执行 → 门禁 → 打回自修 → 收口）、`global-overview.ts`（总控概览、24h 低频适配器探测与生命周期扫描）、`agent-executor.ts`（子 Agent 派发、流式事件、信箱与进程句柄管理）；`src/core/orchestrator.ts` 保留编排器壳层与既有导出契约 |
+| `ui/components/`（5 个组件） | `DiagnosisCard.tsx`（结构化失败诊断卡与阶段汇报折叠）、`WorkflowPlanStrip.tsx`（工作流谱系与启动公示条）、`TextViewerModal.tsx`（只读文本 / 摘要查看弹窗）、`ExternalHostPane.tsx`（外部宿主会话与直聊侧栏）、`GateDetailPane.tsx`（四层门禁明细与防伪门禁提示） |
+| `ui/console/`（4 个模块） | `SessionsMasterDetailTab.tsx`（全部会话主从两栏 / Harness 筛选 / 三级排序 / 按会话定向清理）、`LocalAdaptersTab.tsx`（本机 Agent 矩阵 / 一键接入 / 安装命令复制 / Codex 同屏跟随地址）、`WorkflowPresetsPanel.tsx`（5 套内置流程谱系 / 拖拽编排 / 最多 5 套个人配置 / 一键恢复默认）、`shared.ts`（格式化、配置归一化与复制兜底） |
+| `ui/styles/`（5 个样式模块） | `tokens-base.css`（设计令牌与基础排版）、`layout-topbar.css`（顶栏与主布局骨架）、`dag-canvas.css`（动态 DAG 画布、节点与语义边）、`detail-panes.css`（右侧节点详情 / 诊断 / 门禁 / 直聊面板）、`console-analytics.css`（总控页签与跨端数据分析） |
 | `ui/GlobalConsole.tsx` | 总控壳层与页签路由：保留总控跨 Tab 状态、「拼法与角色 / 治理与维护」页签、CLI 徽标 7 天静默契约，并继续导出 `hasNewerUiVersion`、`isServerVersionNewer`、`resolveCliInstallHint`、`CODEX_FOLLOW_URL` 等兼容接口 |
+
+### 1.6 v2.4.0 `agent-sidecar update` 一键原地热升级与安全白名单
+
+`bin/agent-sidecar.mjs update` 提供零依赖、跨平台的命令行原地热升级（3 秒级），与源码仓热升级（§5.4 `plugin_update_check`）互补：
+
+- **参数**：`update`（执行升级）、`--check`（只读查询远程 Latest Release 并与本地版本比对，不改任何文件）、`--force`（忽略「存在运行中子 Agent」保护强制升级）、`--no-rules`（刷新宿主安装时不覆盖用户已有 `AGENTS.md` 规则）、`--repo <owner/repo>`（默认 `hutiefang76/agent-sidecar`，严格校验 `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$` 且拒绝 `.` / `..` 段防注入）、`--help`。
+- **远程查询**：Node 内置 `fetch` 请求 `https://api.github.com/repos/<repo>/releases/latest`（`User-Agent: agent-sidecar-cli`，15 秒超时），解析 `tag_name`（去除 `v` 前缀）与 `assets` 中 `agent-sidecar-prebuilt.tar.gz` 的下载地址（缺失时兜底 `https://github.com/<repo>/releases/latest/download/agent-sidecar-prebuilt.tar.gz`）。
+- **严格域名白名单**：所有请求与下载 URL 必须为 `https:` 且 hostname 精确命中 `github.com`、`api.github.com`、`objects.githubusercontent.com`、`release-assets.githubusercontent.com`、`codeload.github.com`；含 userinfo 凭据或非白名单域名一律拒绝（重定向后的最终 `resp.url` 同样校验）。
+- **版本比较**：语义化比较 `local >= remote` 且未传 `--force` 时提示「当前已是最新版本 vX.Y.Z，无需升级」并退出 0。
+- **升级流程**：
+  1. 探测本地 `3777` 看板 `/api/health` 运行态，并只读扫描数据目录 `runs/*/agents/*.json` 统计 `status === 'running'` 的本地子 Agent；非 `--force` 时若数量 `> 0` 则安全阻断并提示；
+  2. 下载 `agent-sidecar-prebuilt.tar.gz` 到 `os.tmpdir()` 下临时目录，调用系统 `tar -xzf <tgz> -C <staging>`（`shell: false`，严禁 `shell: true`）解压，并校验 `dist/server.mjs`、`dist/index.html`、`bin/agent-sidecar.mjs`、`package.json` 完整存在；
+  3. 仅按白名单覆盖安装目录条目：`dist/`、`bin/`、`scripts/`、`plugin/`、`package.json`、`README.md`、`INSTALL.md`、`docs/ARCHITECTURE.md`、`LICENSE`（逐文件同目录临时文件 + `rename` 原子替换），绝不触碰用户数据目录、宿主配置与 `src/`、`ui/`；如在开发源码仓内执行（含 `tsconfig.json`、`src/`、`ui/`），仅安全同步运行产物 `dist/` 并给出清晰提示（源码与文档请 `git pull`）；
+  4. 自动刷新已安装的 Antigravity 插件（`installPluginFiles` 复用 `dist/` 与 `plugin/`）；如已配置 Codex（`config.toml` 存在 `[mcp_servers.agent_sidecar]`）则平滑刷新 MCP 配置，并按 `--no-rules` 决定是否跳过 `AGENTS.md` 围栏规则写入；最后打印升级摘要与生效提示（界面重开面板、MCP 刷新、规则新开对话、插件清单重启 Antigravity）。
 
 ---
 
@@ -540,6 +555,7 @@ interface RunStore {
 - **备份与原子写入**：写入前备份每个变更目标的原内容与权限位 `mode & 0o777`（不存在时标记 `existed: false`）；逐个执行 `atomicCopyFile`（同目录 `.tmp-<pid>-<ts>-<counter>` + `renameSync`）。
 - **失败回滚**：任一文件写入失败时，对已写入文件逐个 `atomicRestoreFile` 回滚（原文件存在：写入同目录 `.rollback-*` 临时文件后 `renameSync` 恢复；原文件不存在：`unlink` 新建文件并忽略 `ENOENT`）；回滚失败的条目汇总到消息中返回 `ok: false`。
 - **生效指引**：模型面返回文本按变更文件路径逐项提示：UI（`ui/`、`bin/index.html`、`dist/index.html`）刷新即生效；MCP / Skill（`src/`、`bin/server.mjs`、`dist/server.mjs`、`skills/`）刷新 MCP；规则（`rules/AGENTS.md`）新开对话；插件清单（`plugin.json`、`mcp_config.json`）重启 Antigravity。
+- **命令行原地热升级（v2.4.0）**：`agent-sidecar update` 从 GitHub Release 下载预编译包完成原地升级，使用同一「运行态保护 + 白名单条目 + 逐文件原子替换」安全模型，外加 https + 域名白名单下载校验，详见 §1.6。
 
 ---
 
@@ -549,7 +565,7 @@ interface RunStore {
 | --- | --- | --- |
 | `docs/ARCHITECTURE.md`（本文件） | **唯一权威**架构设计、模块契约与安全规范 | 分层架构、5 大 OCP 扩展点、23 + 19 个 MCP 工具、HTTP/SSE 接口、生命周期闭环、脱敏与热升级红线 |
 | `README.md` | 概览与快速上手 | 核心理念、档位速查、工具分类速查、常用命令 |
-| `INSTALL.md` | 零权限安装与回滚手册 | 构建、统一 CLI（install / doctor / open / serve / uninstall）、Antigravity / Codex / Claude Code / dsh 接入、自检、回滚 |
+| `INSTALL.md` | 零权限安装与回滚手册 | 构建、统一 CLI（install / doctor / open / serve / update / uninstall）、Antigravity / Codex / Claude Code / dsh 接入、自检、回滚 |
 | `plugin/rules/AGENTS.md` | 常驻规则（`<= 32` 行） | 仅保留自动触发边界、会话隔离、防死等与监督提醒四条硬规则 |
 | `plugin/skills/sidecar/SKILL.md` | 按需加载的 AI 执行手册 | 调用范式与操作细节，不重复常驻规则，不重复架构契约 |
 | `plugin/skills/pinhaofan/SKILL.md` | 兼容重定向 | 旧名 `pinhaofan` 指向 `sidecar` Skill，避免旧习惯失效 |
@@ -567,9 +583,9 @@ interface RunStore {
 - 主 AI 监督：`src/core/supervisor.ts`
 - 外部会话源：`src/core/sessions.ts`
 - 诊断脱敏：`src/core/diagnostics.ts`
-- 热升级：`src/core/updater.ts`
+- 热升级：`src/core/updater.ts`（源码仓分级热升级）、`bin/agent-sidecar.mjs`（`update` 子命令：GitHub Release 预编译包原地热升级）
 - 适配器与 CLI 底座：`src/adapters/`
 - 共享类型：`src/shared/types.ts`
 - 启动入口：`src/bin/server.ts`
-- 统一 CLI：`bin/agent-sidecar.mjs`
+- 统一 CLI：`bin/agent-sidecar.mjs`（install / doctor / open / serve / update / uninstall）
 - 安装核心库 / 传统脚本：`scripts/install.mjs`

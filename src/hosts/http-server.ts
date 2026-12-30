@@ -3,6 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import type { OrchestratorService } from '../core/orchestrator.js';
+import { resolveFollowHostParam } from '../core/orchestrator/host-focus.js';
 import { APP_ID, LEGACY_APP_ID } from '../shared/version.js';
 import { readSidecarEnv, readSidecarEnvAny } from '../shared/env.js';
 import type {
@@ -367,7 +368,10 @@ export async function startHttpBridge(
       if (req.method === 'GET' && pathname === '/api/snapshot') {
         const pipelineId = url.searchParams.get('pipelineId') ?? undefined;
         const sinceSeq = Number(url.searchParams.get('sinceSeq') ?? '0') || 0;
-        const conversationId = url.searchParams.get('conversationId') ?? undefined;
+        const conversationIdRaw = (url.searchParams.get('conversationId') ?? '').trim();
+        const conversationId = conversationIdRaw || undefined;
+        // v2.4.0：显式 conversationId（URL 级多窗口会话锁）严格隔离优先级高于宽泛 follow=1 跨会话跟随
+        const conversationLocked = Boolean(conversationId);
         const strictRaw = url.searchParams.get('strictSessionScope');
         const strictSessionScope =
           strictRaw === '1' || strictRaw === 'true' ? true : undefined;
@@ -376,24 +380,27 @@ export async function startHttpBridge(
           viewModeRaw === 'global' || viewModeRaw === 'session'
             ? viewModeRaw
             : undefined;
-        // v2.0.0：Codex 右侧同屏自动跟随模式（?host=codex&follow=1）
-        // follow=1 且传了合法 host 时忽略固定 pipelineId，自动定位该 host 下最新活跃流水线。
+        // v2.0.0：Codex 右侧同屏自动跟随模式（?host=codex&follow=1，仅传 ?host=codex 同样严格跟随）
+        // 显式传入合法 host 时忽略固定 pipelineId，严格只在该 host 下定位最新活跃流水线，绝不回退其他宿主；
+        // 仅 follow=0 / false 显式关闭跟随（向后兼容）。
+        // v2.4.0：同时传入 conversationId 时，优先按 conversationId 严格隔离（禁止被 follow=1 跨会话切走）。
         const hostRaw = (url.searchParams.get('host') ?? '').trim().toLowerCase();
         const followRaw = (url.searchParams.get('follow') ?? '').trim().toLowerCase();
-        const followHost =
-          (followRaw === '1' || followRaw === 'true') &&
-          (hostRaw === 'codex' || hostRaw === 'antigravity')
-            ? hostRaw
-            : undefined;
+        const followHost = conversationLocked
+          ? undefined
+          : resolveFollowHostParam(hostRaw, followRaw);
+        const effectiveStrict = conversationLocked ? true : strictSessionScope;
         const snap = await orchestrator.getSnapshot(
           followHost ? undefined : pipelineId,
           sinceSeq,
           conversationId,
           followHost !== undefined ||
-            strictSessionScope !== undefined ||
+            effectiveStrict !== undefined ||
             viewMode !== undefined
             ? {
-                ...(strictSessionScope !== undefined ? { strictSessionScope } : {}),
+                ...(effectiveStrict !== undefined
+                  ? { strictSessionScope: effectiveStrict }
+                  : {}),
                 ...(viewMode !== undefined ? { viewMode } : {}),
                 ...(followHost !== undefined ? { followHost } : {}),
               }

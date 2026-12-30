@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // AgentSidecar（agent-sidecar）统一跨平台 CLI 入口。
-// 子命令: install / doctor / open / serve / uninstall；旧参数（--check / web / --codex-apply 等）自动转发给 scripts/install.mjs。
+// 子命令: install / doctor / open / serve / update / uninstall；旧参数（--check / web / --codex-apply 等）自动转发给 scripts/install.mjs。
 
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -271,6 +271,7 @@ function printHelp() {
   agent-sidecar doctor [--port <n>] [--plugin-dir <dir>]
   agent-sidecar open [--codex] [--port <n>] [--data-dir <dir>]
   agent-sidecar serve [server 参数...]
+  agent-sidecar update [--check] [--force] [--no-rules] [--repo <owner/repo>]
   agent-sidecar uninstall
   agent-sidecar --help | --version
 
@@ -287,6 +288,11 @@ function printHelp() {
                与 http://127.0.0.1:3777/api/health 连通性。
   open         拉起或复用 http://127.0.0.1:3777 并用默认浏览器打开（--codex 打开 ?host=codex&follow=1）。
   serve        直接启动 dist/server.mjs（透传所有参数）。
+  update       一键原地热升级到 GitHub 最新 Release（预编译包，零编译零依赖）；
+               --check 只读查询远程版本并与本地比对（不改任何文件）；
+               --force 忽略“存在运行中子 Agent”保护强制升级；
+               --no-rules 刷新宿主安装时不覆盖你已有的 AGENTS.md 规则；
+               --repo <owner/repo> 指定 GitHub 仓库（默认 hutiefang76/agent-sidecar）。
   uninstall    输出安全卸载与清理指南（不自动删除任何文件）。
 
 通用选项:
@@ -972,6 +978,602 @@ function cmdUninstall(argv) {
   console.log(lines.join('\n'));
 }
 
+/* ------------------------------ update ------------------------------ */
+
+const UPDATE_DEFAULT_REPO = 'hutiefang76/agent-sidecar';
+const UPDATE_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const UPDATE_ASSET_NAME = 'agent-sidecar-prebuilt.tar.gz';
+const UPDATE_API_TIMEOUT_MS = 15000;
+const UPDATE_DOWNLOAD_TIMEOUT_MS = 120000;
+/** 严格下载域名白名单：仅允许 https 且 hostname 命中以下域名 */
+const UPDATE_ALLOWED_HOSTS = new Set([
+  'github.com',
+  'api.github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'codeload.github.com',
+]);
+/** 原地热升级仅覆盖的运行与文档文件白名单（绝不触碰用户数据目录、配置与 src/、ui/） */
+const UPDATE_PAYLOAD_ENTRIES = [
+  'dist',
+  'bin',
+  'scripts',
+  'plugin',
+  'package.json',
+  'README.md',
+  'INSTALL.md',
+  'docs/ARCHITECTURE.md',
+  'LICENSE',
+];
+/** 解压后必须存在的关键文件（缺一即中止升级） */
+const UPDATE_REQUIRED_FILES = [
+  'dist/server.mjs',
+  'dist/index.html',
+  'bin/agent-sidecar.mjs',
+  'package.json',
+];
+
+function printUpdateHelp() {
+  console.log(`agent-sidecar update — 一键原地热升级（预编译包，零编译、零依赖）
+
+用法:
+  agent-sidecar update [选项]
+
+选项:
+  （无选项）            查询 GitHub Latest Release 并原地热升级到最新版本
+  --check               只读查询远程最新版本并与本地比对（不修改任何文件）
+  --force               忽略“存在运行中子 Agent”保护，强制升级
+  --no-rules            刷新宿主安装时不覆盖你已有的 AGENTS.md 规则
+  --repo <owner/repo>   指定 GitHub 仓库（默认 ${UPDATE_DEFAULT_REPO}）
+  --port <n>            本地工作台端口（默认 ${DEFAULT_WEB_PORT}）
+  --plugin-dir <dir>    覆盖插件安装目录（默认 ~/.gemini/config/plugins/agent-sidecar）
+  --data-dir <dir>      覆盖共享数据目录（用于检测运行中的子 Agent）
+  -h, --help            显示本帮助
+
+安全说明:
+  - 仅从白名单域名（${[...UPDATE_ALLOWED_HOSTS].join(' / ')}）
+    以 https 下载预编译包，其它域名一律拒绝；
+  - 仅覆盖 ${UPDATE_PAYLOAD_ENTRIES.join('、')}，
+    绝不触碰你的数据目录、配置或源码 src/、ui/。`);
+}
+
+function normalizeReleaseVersion(tag) {
+  return String(tag ?? '').trim().replace(/^v/i, '');
+}
+
+function parseSemver(value) {
+  const match = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(
+    String(value ?? '').trim().replace(/^v/i, ''),
+  );
+  if (!match) return undefined;
+  return [Number(match[1]), Number(match[2] ?? 0), Number(match[3] ?? 0)];
+}
+
+function compareSemver(a, b) {
+  const pa = parseSemver(a) ?? [0, 0, 0];
+  const pb = parseSemver(b) ?? [0, 0, 0];
+  for (let i = 0; i < 3; i += 1) {
+    if (pa[i] < pb[i]) return -1;
+    if (pa[i] > pb[i]) return 1;
+  }
+  return 0;
+}
+
+/** 严格校验下载 URL：仅允许 https: 且 hostname 命中白名单 */
+function assertAllowedUpdateUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl ?? ''));
+  } catch {
+    throw new Error(`非法的下载地址（无法解析 URL）: ${rawUrl}`);
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error(`拒绝非 https 地址: ${parsed.protocol}//${parsed.hostname}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('拒绝包含凭据的下载地址');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!UPDATE_ALLOWED_HOSTS.has(host)) {
+    throw new Error(
+      `拒绝非白名单域名: ${host}（仅允许 ${[...UPDATE_ALLOWED_HOSTS].join(' / ')}）`,
+    );
+  }
+  return parsed;
+}
+
+const UPDATE_MAX_REDIRECTS = 5;
+const UPDATE_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * 手动跟随重定向（最多 5 跳 301/302/303/307/308）：
+ * 不再使用 fetch 的 redirect: 'follow'，每一跳 Location 都先经 assertAllowedUpdateUrl 严格复检
+ * （仅 https + 域名白名单 + 禁止凭据），杜绝被重定向到非白名单域名。
+ */
+async function fetchUpdateWithValidatedRedirects(initialUrl, init) {
+  let currentUrl = String(initialUrl ?? '');
+  assertAllowedUpdateUrl(currentUrl);
+  for (let hop = 0; ; hop += 1) {
+    const resp = await fetch(currentUrl, {
+      ...init,
+      redirect: 'manual',
+    });
+    if (!UPDATE_REDIRECT_STATUSES.has(resp.status)) {
+      assertAllowedUpdateUrl(currentUrl);
+      return resp;
+    }
+    const location = resp.headers.get('location');
+    if (!location) {
+      throw new Error(`重定向响应缺少 Location 头（HTTP ${resp.status}）: ${currentUrl}`);
+    }
+    if (hop >= UPDATE_MAX_REDIRECTS) {
+      throw new Error(`重定向次数超过上限（最多 ${UPDATE_MAX_REDIRECTS} 跳）: ${currentUrl}`);
+    }
+    let nextUrl;
+    try {
+      nextUrl = new URL(location, currentUrl).toString();
+    } catch {
+      throw new Error(`非法的重定向地址: ${location}`);
+    }
+    assertAllowedUpdateUrl(nextUrl);
+    currentUrl = nextUrl;
+  }
+}
+
+function parsePortValue(name, raw) {
+  if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 65535) {
+    console.error(`错误: ${name} 需要 1-65535 的端口号`);
+    process.exit(1);
+  }
+  return Number(raw);
+}
+
+function parseUpdateFlags(argv) {
+  const flags = {
+    check: false,
+    force: false,
+    noRules: false,
+    help: false,
+    repo: UPDATE_DEFAULT_REPO,
+    port: undefined,
+    pluginDir: undefined,
+    dataDir: undefined,
+  };
+  const requireValue = (name, index) => {
+    const value = argv[index + 1] ?? '';
+    if (!value || value.startsWith('-')) {
+      console.error(`错误: ${name} 需要指定取值`);
+      process.exit(1);
+    }
+    return value;
+  };
+  const validateRepo = (raw) => {
+    const repo = String(raw ?? '').trim();
+    if (
+      !UPDATE_REPO_PATTERN.test(repo) ||
+      repo.split('/').some((part) => part === '.' || part === '..')
+    ) {
+      console.error(
+        `错误: --repo 需要形如 owner/repo 的 GitHub 仓库名（仅允许字母、数字、_ . -），收到: ${raw}`,
+      );
+      process.exit(1);
+    }
+    return repo;
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--check') flags.check = true;
+    else if (arg === '--force' || arg === '-f') flags.force = true;
+    else if (arg === '--no-rules') flags.noRules = true;
+    else if (arg === '--help' || arg === '-h') flags.help = true;
+    else if (arg === '--repo') {
+      flags.repo = validateRepo(requireValue('--repo', i));
+      i += 1;
+    } else if (arg.startsWith('--repo=')) {
+      flags.repo = validateRepo(arg.slice('--repo='.length));
+    } else if (arg === '--port') {
+      flags.port = parsePortValue('--port', requireValue('--port', i));
+      i += 1;
+    } else if (arg.startsWith('--port=')) {
+      flags.port = parsePortValue('--port', arg.slice('--port='.length));
+    } else if (arg === '--plugin-dir') {
+      flags.pluginDir = path.resolve(requireValue('--plugin-dir', i));
+      i += 1;
+    } else if (arg.startsWith('--plugin-dir=')) {
+      const value = arg.slice('--plugin-dir='.length);
+      if (!value) {
+        console.error('错误: --plugin-dir 需要指定目录');
+        process.exit(1);
+      }
+      flags.pluginDir = path.resolve(value);
+    } else if (arg === '--data-dir') {
+      flags.dataDir = path.resolve(requireValue('--data-dir', i));
+      i += 1;
+    } else if (arg.startsWith('--data-dir=')) {
+      const value = arg.slice('--data-dir='.length);
+      if (!value) {
+        console.error('错误: --data-dir 需要指定目录');
+        process.exit(1);
+      }
+      flags.dataDir = path.resolve(value);
+    } else {
+      console.error(`未知参数: ${arg}`);
+      printUpdateHelp();
+      process.exit(1);
+    }
+  }
+  return flags;
+}
+
+/** 查询 GitHub Latest Release（15 秒超时，固定 User-Agent），返回版本与白名单校验后的下载地址 */
+async function fetchLatestRelease(repo) {
+  const apiUrl = `https://api.github.com/repos/${repo}/releases/latest`;
+  assertAllowedUpdateUrl(apiUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), UPDATE_API_TIMEOUT_MS);
+  try {
+    const resp = await fetchUpdateWithValidatedRedirects(apiUrl, {
+      headers: {
+        'User-Agent': 'agent-sidecar-cli',
+        Accept: 'application/vnd.github+json',
+      },
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      throw new Error(`查询 GitHub Release 失败（HTTP ${resp.status}）: ${apiUrl}`);
+    }
+    assertAllowedUpdateUrl(resp.url || apiUrl);
+    const data = await resp.json();
+    const tagName = data && typeof data.tag_name === 'string' ? data.tag_name.trim() : '';
+    if (!tagName) {
+      throw new Error('GitHub Release 响应缺少 tag_name，无法确定远程版本');
+    }
+    const version = normalizeReleaseVersion(tagName);
+    if (!parseSemver(version)) {
+      throw new Error(`无法解析远程版本号: ${tagName}`);
+    }
+    const assets = Array.isArray(data.assets) ? data.assets : [];
+    const asset = assets.find(
+      (item) =>
+        item &&
+        item.name === UPDATE_ASSET_NAME &&
+        typeof item.browser_download_url === 'string',
+    );
+    const downloadUrl = asset
+      ? asset.browser_download_url
+      : `https://github.com/${repo}/releases/latest/download/${UPDATE_ASSET_NAME}`;
+    assertAllowedUpdateUrl(downloadUrl);
+    return { version, tagName, downloadUrl };
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error(`查询 GitHub Release 超时（${UPDATE_API_TIMEOUT_MS / 1000} 秒）`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function downloadPrebuiltArchive(url, destPath) {
+  assertAllowedUpdateUrl(url);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), UPDATE_DOWNLOAD_TIMEOUT_MS);
+  try {
+    const resp = await fetchUpdateWithValidatedRedirects(url, {
+      headers: { 'User-Agent': 'agent-sidecar-cli' },
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      throw new Error(`下载预编译包失败（HTTP ${resp.status}）: ${url}`);
+    }
+    assertAllowedUpdateUrl(resp.url || url);
+    const buffer = Buffer.from(await resp.arrayBuffer());
+    if (buffer.length === 0) {
+      throw new Error('下载到的预编译包为空文件');
+    }
+    fs.writeFileSync(destPath, buffer);
+    return buffer.length;
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error(`下载预编译包超时（${UPDATE_DOWNLOAD_TIMEOUT_MS / 1000} 秒）`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 解压前安全预检：用 `tar -tzf`（shell: false）列出全部归档条目，拒绝绝对路径
+ * （/、\、^[A-Za-z]:）以及含 `..` 的路径穿越段，防恶意 ZipSlip / TarSlip 包写穿目标目录。
+ */
+function assertSafeArchiveEntries(archivePath) {
+  const list = spawnSync('tar', ['-tzf', archivePath], {
+    shell: false,
+    encoding: 'utf8',
+    windowsHide: true,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (list.error) {
+    throw new Error(
+      `调用系统 tar 失败: ${list.error.message}（请确认系统已安装 tar 命令）`,
+    );
+  }
+  if (list.status !== 0) {
+    throw new Error(
+      `检查预编译包条目失败（tar exit=${list.status}）${list.stderr ? `\n${list.stderr}` : ''}`,
+    );
+  }
+  const entries = String(list.stdout ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\r$/, ''))
+    .filter((line) => line.trim().length > 0);
+  if (entries.length === 0) {
+    throw new Error('预编译包为空（tar -tzf 未列出任何条目）');
+  }
+  for (const entry of entries) {
+    if (entry.startsWith('/') || entry.startsWith('\\') || /^[A-Za-z]:/.test(entry)) {
+      throw new Error(`拒绝解压：预编译包包含绝对路径条目（${entry}）（疑似恶意 TarSlip/ZipSlip 包）`);
+    }
+    const segments = entry.split(/[\\/]+/);
+    if (segments.some((segment) => segment === '..')) {
+      throw new Error(`拒绝解压：预编译包包含路径穿越条目（${entry}）（疑似恶意 TarSlip/ZipSlip 包）`);
+    }
+  }
+}
+
+/** 调用系统 tar 解压（严禁 shell: true），并校验关键文件齐全 */
+function extractPrebuiltArchive(archivePath, stagingDir) {
+  assertSafeArchiveEntries(archivePath);
+  const result = spawnSync('tar', ['-xzf', archivePath, '-C', stagingDir], {
+    shell: false,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  if (result.error) {
+    throw new Error(
+      `调用系统 tar 失败: ${result.error.message}（请确认系统已安装 tar 命令）`,
+    );
+  }
+  if (result.status !== 0) {
+    throw new Error(
+      `解压预编译包失败（tar exit=${result.status}）${result.stderr ? `\n${result.stderr}` : ''}`,
+    );
+  }
+  for (const rel of UPDATE_REQUIRED_FILES) {
+    if (!existsFile(path.join(stagingDir, rel))) {
+      throw new Error(`预编译包校验失败：缺少关键文件 ${rel}`);
+    }
+  }
+}
+
+/** 统计某数据目录下运行中的本地子 Agent 数量（只读扫描 runs/<pipelineId>/agents/*.json） */
+function countRunningLocalAgents(dataDir) {
+  let count = 0;
+  const runsDir = path.join(dataDir, 'runs');
+  let pipelines;
+  try {
+    pipelines = fs.readdirSync(runsDir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const pipeline of pipelines) {
+    if (!pipeline.isDirectory()) continue;
+    const agentsDir = path.join(runsDir, pipeline.name, 'agents');
+    let files;
+    try {
+      files = fs.readdirSync(agentsDir);
+    } catch {
+      continue;
+    }
+    for (const name of files) {
+      if (!name.endsWith('.json')) continue;
+      try {
+        const record = JSON.parse(fs.readFileSync(path.join(agentsDir, name), 'utf8'));
+        if (!record || record.status !== 'running') continue;
+        if (record.executionMode === 'host-delegated') continue;
+        count += 1;
+      } catch {
+        // 损坏 / 半写的记录文件忽略
+      }
+    }
+  }
+  return count;
+}
+
+function detectRunningAgents({ explicitDataDir, health }) {
+  const candidates = [];
+  if (explicitDataDir) candidates.push(explicitDataDir);
+  if (health && typeof health.dataDir === 'string' && health.dataDir.trim()) {
+    candidates.push(health.dataDir);
+  }
+  candidates.push(resolveCodexDataDir({}));
+  const seen = new Set();
+  let total = 0;
+  for (const dir of candidates) {
+    const resolved = path.resolve(dir);
+    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    total += countRunningLocalAgents(resolved);
+  }
+  return { total };
+}
+
+/** 将 staging 中的条目逐文件原子覆盖到目标目录（同目录临时文件 + rename） */
+function copyEntryOverwrite(srcRoot, destRoot, relEntry) {
+  const src = path.join(srcRoot, relEntry);
+  if (!fs.existsSync(src)) return false;
+  const dest = path.join(destRoot, relEntry);
+  const stat = fs.statSync(src);
+  if (stat.isDirectory()) {
+    fs.mkdirSync(dest, { recursive: true });
+    for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+      copyEntryOverwrite(srcRoot, destRoot, path.join(relEntry, entry.name));
+    }
+    return true;
+  }
+  if (!stat.isFile()) return false;
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const tempPath = path.join(
+    path.dirname(dest),
+    `.${path.basename(dest)}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+  );
+  try {
+    fs.copyFileSync(src, tempPath);
+    fs.renameSync(tempPath, dest);
+  } catch (error) {
+    try {
+      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+    } catch {
+      // 临时文件清理失败不覆盖原始错误
+    }
+    throw error;
+  }
+  return true;
+}
+
+function isSourceRepository(rootDir) {
+  return (
+    existsFile(path.join(rootDir, 'tsconfig.json')) &&
+    isExistingDir(path.join(rootDir, 'src')) &&
+    isExistingDir(path.join(rootDir, 'ui'))
+  );
+}
+
+async function cmdUpdate(argv) {
+  const flags = parseUpdateFlags(argv);
+  if (flags.help) {
+    printUpdateHelp();
+    return;
+  }
+  ensureNodeVersion();
+  const localVersion = readAppVersion();
+  const { version: remoteVersion, downloadUrl } = await fetchLatestRelease(flags.repo);
+
+  console.log(`\n${APP_DISPLAY_NAME} 原地热升级 · ${flags.repo}`);
+  console.log(`  本地版本: v${localVersion}`);
+  console.log(`  远程最新: v${remoteVersion}`);
+
+  const upToDate = compareSemver(localVersion, remoteVersion) >= 0;
+  if (upToDate && !flags.force) {
+    console.log(`当前已是最新版本 v${localVersion}，无需升级`);
+    return;
+  }
+  if (flags.check) {
+    console.log(
+      `发现新版本 v${remoteVersion}（当前 v${localVersion}），运行 \`agent-sidecar update\` 即可一键原地热升级（本次仅查询，未修改任何文件）。`,
+    );
+    return;
+  }
+  if (upToDate && flags.force) {
+    console.log(`已指定 --force：即使当前已是 v${localVersion}，也重新拉取并覆盖安装。`);
+  }
+
+  // 1) 检查本地 3777 看板健康与活跃运行中子 Agent（非 --force 时安全阻断）
+  const pluginDir = flags.pluginDir ?? defaultPluginDir();
+  const port = flags.port ?? DEFAULT_WEB_PORT;
+  const health = await probeWebHealth(port);
+  if (health) {
+    console.log(
+      `[INFO] 检测到运行中的 Web 工作台 http://127.0.0.1:${port}（版本 ${health.version ?? '未知'}）`,
+    );
+  }
+  const running = detectRunningAgents({ explicitDataDir: flags.dataDir, health });
+  if (running.total > 0 && !flags.force) {
+    console.error(
+      `[BLOCK] 检测到 ${running.total} 个活跃运行的本地子 Agent，已安全阻断升级以防中断在途任务；请等待收尾后重试，或确需强制升级时加 --force。`,
+    );
+    process.exit(1);
+  }
+  if (running.total > 0 && flags.force) {
+    console.log(`[WARN] 已指定 --force：忽略 ${running.total} 个活跃运行的本地子 Agent，继续升级。`);
+  }
+
+  // 2) 下载到系统临时目录 → 系统 tar 解压 → 校验关键文件
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-sidecar-update-'));
+  const stagingDir = path.join(tmpDir, 'staging');
+  try {
+    fs.mkdirSync(stagingDir, { recursive: true });
+    const archivePath = path.join(tmpDir, UPDATE_ASSET_NAME);
+    const validatedUrl = assertAllowedUpdateUrl(downloadUrl).href;
+    console.log(`[INFO] 下载预编译包: ${validatedUrl}`);
+    const bytes = await downloadPrebuiltArchive(downloadUrl, archivePath);
+    console.log(`[OK] 已下载预编译包（${(bytes / 1024).toFixed(1)} KB）`);
+    extractPrebuiltArchive(archivePath, stagingDir);
+    console.log(`[OK] 已解压并校验关键文件: ${UPDATE_REQUIRED_FILES.join('、')}`);
+
+    // 3) 原地覆盖白名单条目（源码仓内仅同步运行产物 dist/ 并给出清晰提示）
+    const sourceRepo = isSourceRepository(ROOT_DIR);
+    const entries = sourceRepo ? ['dist'] : UPDATE_PAYLOAD_ENTRIES;
+    const updated = [];
+    for (const rel of entries) {
+      if (copyEntryOverwrite(stagingDir, ROOT_DIR, rel)) updated.push(rel.replace(/\\/g, '/'));
+    }
+    if (sourceRepo) {
+      console.log(
+        `[INFO] 检测到开发源码仓（含 src/ 与 ui/）：本次仅安全同步运行产物 ${updated.join('、')}，源码与文档请通过 git pull 更新。`,
+      );
+    } else {
+      console.log(`[OK] 已原地覆盖更新: ${updated.join('、')}（未触碰数据目录、配置与 src/、ui/）`);
+    }
+
+    // 4) 刷新 Antigravity 插件安装
+    try {
+      const installed = installPluginFiles({ pluginDir, rootDir: ROOT_DIR });
+      console.log(`[OK] 已刷新 Antigravity 插件: ${installed.pluginDir}（v${installed.version}）`);
+      printPosixCliLinkResult(ensurePosixCliLink(ROOT_DIR));
+    } catch (error) {
+      console.error(
+        `[WARN] 插件刷新失败（可稍后运行 agent-sidecar install 补全）: ${errorMessage(error)}`,
+      );
+    }
+
+    // 5) 如已配置 Codex 则平滑刷新（透传 --no-rules）
+    const codexConfigPath = defaultCodexConfigPath();
+    const codexConfigured = hasCodexServerSection(
+      safeReadText(codexConfigPath),
+      CODEX_SERVER_NAME,
+    );
+    if (codexConfigured) {
+      try {
+        const res = writeCodexConfig({ pluginDir, dataDir: flags.dataDir });
+        console.log(`[OK] 已刷新 Codex MCP 配置（${res.action}）: ${res.configPath}`);
+      } catch (error) {
+        console.error(`[WARN] Codex 配置刷新失败: ${errorMessage(error)}`);
+      }
+      if (flags.noRules) {
+        console.log(
+          '[SKIP] 已指定 --no-rules：跳过改写 Codex AGENTS.md 协作规则（保留你现有的全局规则）。',
+        );
+      } else {
+        try {
+          const res = applyCodexRules();
+          if (res.action === 'unchanged') {
+            console.log(`[OK] Codex 协作规则已是最新（幂等跳过）: ${res.agentsPath}`);
+          } else {
+            console.log(`[OK] 已刷新 Codex 协作规则（action=${res.action}）: ${res.agentsPath}`);
+          }
+        } catch (error) {
+          console.error(`[WARN] Codex 协作规则刷新失败: ${errorMessage(error)}`);
+        }
+      }
+    } else {
+      console.log('[SKIP] 未检测到已配置的 Codex 接入，跳过 Codex 刷新。');
+    }
+
+    const newVersion = readAppVersion();
+    console.log('');
+    console.log(`升级完成: v${localVersion} → v${newVersion}`);
+    console.log('生效提示:');
+    console.log('  - 工作台界面（dist/index.html）：关闭并重开右侧面板（或刷新浏览器页面）即生效；');
+    console.log('  - MCP 服务端（dist/server.mjs）：刷新 MCP Server / 重连客户端后生效；');
+    console.log('  - 规则与钩子：新开对话生效；插件清单变更：重启一次 Antigravity。');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 /* ------------------------------- main ------------------------------- */
 
 function forwardLegacy(argv) {
@@ -1021,6 +1623,10 @@ async function main() {
   }
   if (first === 'serve') {
     cmdServe(rest);
+    return;
+  }
+  if (first === 'update') {
+    await cmdUpdate(rest);
     return;
   }
   if (first === 'uninstall') {

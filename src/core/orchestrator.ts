@@ -181,11 +181,47 @@ import {
   filterPipelinesForScope,
   normalizeAgentsRunningStatus,
   normalizeFollowHostOption,
+  pipelineMatchesFollowHost,
   refreshAntigravityConversationTitlesInBackground,
   resolvePipelineHostTitle,
   resolveScopedConversationId,
   resolveSnapshotFocus,
 } from './orchestrator/host-focus.js';
+import {
+  drainInboxAndResume as drainInboxAndResumeWithContext,
+  executeSpawnAgent,
+  launchAdapterTurn as launchAgentTurn,
+  persistReviewVerdictIfApplicable,
+  reportAgentToHost as reportAgentToHostWithContext,
+  type AgentExecutorContext,
+  type SpawnAgentOptions,
+} from './orchestrator/agent-executor.js';
+import {
+  isTerminalAgentStatus,
+  runAutonomousLoop as runAutonomousLoopWithContext,
+  waitForPipelineWithContext,
+  type AutonomousLoopContext,
+  type RunAutonomousLoopInput,
+  type WaitForPipelineInput,
+} from './orchestrator/autonomous-loop.js';
+import {
+  runGateWithContext,
+  type GateRunnerContext,
+  type RunGateInput,
+} from './orchestrator/gate-runner.js';
+import {
+  buildEvalReportWithContext,
+  getGlobalOverview as getGlobalOverviewWithContext,
+  getSupervisionWithContext,
+  groupAgentsByPipeline as groupAgentsByPipelineFromStore,
+  listSessionCandidates as listSessionCandidatesForStore,
+  monitorSessionsWithContext,
+  recordMcpInteractionCostWithContext,
+  recordPrimaryHostUsageWithContext,
+  scanLifecycleWithContext,
+  syncPrimaryHostUsageWithContext,
+  type OverviewContext,
+} from './orchestrator/global-overview.js';
 import {
   STEP_LIMIT_RESUME_PROMPT,
   buildFreshSessionRetryNotice,
@@ -402,13 +438,106 @@ export class OrchestratorService {
 
   /** 按 pipelineId 聚合全部落盘子 Agent（一次 listAgents，供自动聚焦与运行态统计共用） */
   private groupAgentsByPipeline(): Map<string, AgentRunRecord[]> {
-    const map = new Map<string, AgentRunRecord[]>();
-    for (const agent of this.store.listAgents()) {
-      const list = map.get(agent.pipelineId);
-      if (list) list.push(agent);
-      else map.set(agent.pipelineId, [agent]);
-    }
-    return map;
+    return groupAgentsByPipelineFromStore(this.store);
+  }
+
+  /** v2.4.0：为 global-overview / gate-runner / autonomous-loop / agent-executor 构建依赖注入上下文 */
+  private overviewContext(): OverviewContext {
+    return {
+      store: this.store,
+      evaluator: this.evaluator,
+      hostProbes: this.hostProbes,
+      version: this.version,
+      ...(this.httpUrl ? { httpUrl: this.httpUrl } : {}),
+      ...(this.brainRoot ? { brainRoot: this.brainRoot } : {}),
+      ...(this.codexSessionsRoot
+        ? { codexSessionsRoot: this.codexSessionsRoot }
+        : {}),
+      telemetryCache: this.telemetryCache,
+      getConfig: () => this.getConfig(),
+      requirePipeline: (id) => this.requirePipeline(id),
+      probeAdapters: () => this.probeAdapters(),
+      getAdapterProbeCache: () => this.adapterProbeCache,
+      setAdapterProbeCache: (cache) => {
+        this.adapterProbeCache = cache;
+      },
+      setNewlyDiscoveredAgentsCache: (count) => {
+        this.newlyDiscoveredAgentsCache = count;
+      },
+      getNewlyDiscoveredAgentsCache: () => this.newlyDiscoveredAgentsCache,
+      activeAgentIds: () => new Set(this.activeHandles.keys()),
+      broadcastChange: (pipelineId) => this.broadcastChange(pipelineId),
+    };
+  }
+
+  private gateRunnerContext(): GateRunnerContext {
+    return {
+      store: this.store,
+      gateRunner: this.gateRunner,
+      tracer: this.tracer,
+      requirePipeline: (id) => this.requirePipeline(id),
+      traceIdFor: (pipelineId) => this.traceIdFor(pipelineId),
+      emitEvent: (pipelineId, agentId, partial) =>
+        this.emitEvent(pipelineId, agentId, partial),
+    };
+  }
+
+  private autonomousLoopContext(): AutonomousLoopContext {
+    return {
+      store: this.store,
+      adapters: this.adapters,
+      events: this.events,
+      getConfig: () => this.getConfig(),
+      requirePipeline: (id) => this.requirePipeline(id),
+      assertPipelineAccess: (pipeline, conversationId) =>
+        this.assertPipelineAccess(pipeline, conversationId),
+      createPipeline: (input) => this.createPipeline(input),
+      updatePipelineProfile: (pipelineId, profileId) =>
+        this.updatePipelineProfile(pipelineId, profileId),
+      spawnAgent: (input) => this.spawnAgent(input),
+      gateContext: this.gateRunnerContext(),
+      persistPipelineSummary: (pipelineId, reason) =>
+        this.persistPipelineSummary(pipelineId, reason),
+      emitEvent: (pipelineId, agentId, partial) =>
+        this.emitEvent(pipelineId, agentId, partial),
+      waitForAgentTerminal: (agentId) => this.waitForAgentTerminal(agentId),
+      trackLoopCompletion: (loopResult, completion) => {
+        this.autonomousLoopCompletions.set(loopResult, completion);
+      },
+      getPipelineDigest: (pipelineId) => this.getPipelineDigest(pipelineId),
+    };
+  }
+
+  private agentExecutorContext(): AgentExecutorContext {
+    return {
+      store: this.store,
+      adapters: this.adapters,
+      promptPipeline: this.promptPipeline,
+      tracer: this.tracer,
+      activeHandles: this.activeHandles,
+      interruptPending: this.interruptPending,
+      autoRetryBackoffMs: this.autoRetryBackoffMs,
+      getConfig: () => this.getConfig(),
+      probeAdapters: () => this.probeAdapters(),
+      requirePipeline: (id) => this.requirePipeline(id),
+      requireAgent: (id) => this.requireAgent(id),
+      createPipeline: (input) => this.createPipeline(input),
+      assertPipelineAccess: (pipeline, conversationId) =>
+        this.assertPipelineAccess(pipeline, conversationId),
+      measureHostConversationBytes: (hostKind, conversationId, opts) =>
+        this.measureHostConversationBytes(hostKind, conversationId, opts),
+      traceIdFor: (pipelineId) => this.traceIdFor(pipelineId),
+      traceHostConversationId: (pipelineId) =>
+        this.traceHostConversationId(pipelineId),
+      emitEvent: (pipelineId, agentId, partial) =>
+        this.emitEvent(pipelineId, agentId, partial),
+      broadcastChange: (pipelineId) => this.broadcastChange(pipelineId),
+      spawnAgent: (input) => this.spawnAgent(input),
+      launchAdapterTurn: (agent, role, prompt, resumeSessionId) =>
+        this.launchAdapterTurn(agent, role, prompt, resumeSessionId),
+      drainInboxAndResume: (agentId, fallbackPrompt) =>
+        this.drainInboxAndResume(agentId, fallbackPrompt),
+    };
   }
 
   getConfig(): WorkbenchConfig {
@@ -644,118 +773,11 @@ export class OrchestratorService {
     'custom',
   ];
 
-  /** 24h 低频自动探测：到期或显式强制时才真正扫描本机 CLI，其余命中内存缓存 */
+  /** 24h 低频自动探测：到期或显式强制时才真正扫描本机 CLI，其余命中内存缓存（v2.4.0 委托 global-overview） */
   async getGlobalOverview(
     options: { forceProbe?: boolean } = {},
   ): Promise<GlobalOverviewPayload> {
-    // v1.5.1：后台轻量刷新 Antigravity 官方对话标题（60 秒 TTL 节流，0 阻塞）
-    refreshAntigravityConversationTitlesInBackground();
-    const current = this.getConfig();
-    const retention = normalizeRetention(current.retention);
-    const runtime = normalizeRuntime(current.runtime);
-    const now = Date.now();
-    const lastProbeMs = retention.lastProbeAt
-      ? Date.parse(retention.lastProbeAt)
-      : Number.NaN;
-    const autoDue =
-      retention.autoProbeHours > 0 &&
-      (!Number.isFinite(lastProbeMs) ||
-        now - lastProbeMs >= retention.autoProbeHours * 3_600_000);
-
-    let statuses: AdapterProbeStatus[];
-    let nextRetention: RetentionConfig = retention;
-    if (options.forceProbe || autoDue) {
-      statuses = this.probeAdapters();
-      nextRetention = { ...retention, lastProbeAt: new Date(now).toISOString() };
-      this.adapterProbeCache = { at: now, statuses };
-      // 轻量落盘最新探测时间，避免每次打开总控都重复探测
-      this.store.saveConfig({ ...current, retention: nextRetention, runtime });
-    } else if (this.adapterProbeCache) {
-      statuses = this.adapterProbeCache.statuses;
-    } else {
-      statuses = this.probeAdapters();
-      this.adapterProbeCache = { at: now, statuses };
-    }
-
-    const newlyDiscoveredCount = statuses.filter(
-      (item) => item.available && !item.registered,
-    ).length;
-    this.newlyDiscoveredAgentsCache = newlyDiscoveredCount;
-
-    const latestConfig = this.getConfig();
-    const effectiveNowMs = Date.now();
-    const activeAgentIds = new Set(this.activeHandles.keys());
-    const effectiveRunningOptions: EffectiveRunningOptions = {
-      activeAgentIds,
-      nowMs: effectiveNowMs,
-    };
-    const sessions = this.monitorSessions({}).sessions;
-    const lifecycle = scanPipelineLifecycle({
-      store: this.store,
-      retention: nextRetention,
-      ...(this.brainRoot ? { brainRoot: this.brainRoot } : {}),
-      ...(this.codexSessionsRoot
-        ? { codexSessionsRoot: this.codexSessionsRoot }
-        : {}),
-      isAgentRunning: (agent) =>
-        isAgentEffectivelyRunning(agent, effectiveRunningOptions),
-    });
-
-    // 每条流水线（无论活跃还是历史）都基于真实子 Agent + 主会话数据计算账单，彻底消除历史流水线漏算
-    const pipelines = this.store.listPipelines();
-    const overviewAgentsByPipeline = this.groupAgentsByPipeline();
-    // v1.5.1：优先用 Antigravity 官方 ConversationService 缓存的真实标题覆盖每条流水线，
-    // 确保同主会话下所有历史流水线在总控树状视图中呈现与左侧对话列表一致的真实主会话名称。
-    applyAntigravityOfficialTitles(pipelines);
-    const workflowPresets = normalizeWorkflowPresets(latestConfig.workflowPresets);
-    const activeWorkflowPresetId = resolveActiveWorkflowPresetId(
-      workflowPresets,
-      latestConfig.activeWorkflowPresetId,
-    );
-    const pipelineBilling: Record<string, PipelineBillingSummary> = {};
-    const pipelineEvalScores: Record<string, number> = {};
-    const evalEnabled = this.telemetryCache.evalEnabled;
-    for (const pipeline of pipelines) {
-      const agents =
-        overviewAgentsByPipeline.get(pipeline.id) ??
-        this.store.listAgents(pipeline.id);
-      pipelineBilling[pipeline.id] = computePipelineBilling(
-        pipeline,
-        agents,
-        effectiveRunningOptions,
-      );
-      if (evalEnabled) {
-        try {
-          const report = this.buildEvalReport(pipeline.id);
-          if (report && typeof report.overallScore === 'number') {
-            pipelineEvalScores[pipeline.id] = report.overallScore;
-          }
-        } catch {
-          // 单条流水线 0-Token 测评异常绝不影响总控载荷返回
-        }
-      }
-    }
-
-    return {
-      version: this.version,
-      ...(this.httpUrl ? { httpUrl: this.httpUrl } : {}),
-      config: {
-        ...latestConfig,
-        retention: nextRetention,
-        runtime: normalizeRuntime(latestConfig.runtime),
-        retryPolicy: normalizeRetryPolicy(latestConfig.retryPolicy),
-        workflowPresets,
-        activeWorkflowPresetId,
-      },
-      sessions,
-      pipelines,
-      lifecycle,
-      adapters: statuses,
-      newlyDiscoveredCount,
-      totalDiskBytes: lifecycle.totalBytes,
-      pipelineBilling,
-      pipelineEvalScores,
-    };
+    return getGlobalOverviewWithContext(this.overviewContext(), options);
   }
 
   private validateRoleSpec(role: unknown): RoleSpec {
@@ -1554,21 +1576,9 @@ export class OrchestratorService {
     return { result, overview };
   }
 
-  /** 生命周期扫描只读报告（供总控页与诊断使用） */
+  /** 生命周期扫描只读报告（供总控页与诊断使用，v2.4.0 委托 global-overview） */
   scanLifecycle(): LifecycleScanReport {
-    const cfg = this.getConfig();
-    const activeAgentIds = new Set(this.activeHandles.keys());
-    const nowMs = Date.now();
-    return scanPipelineLifecycle({
-      store: this.store,
-      retention: normalizeRetention(cfg.retention),
-      ...(this.brainRoot ? { brainRoot: this.brainRoot } : {}),
-      ...(this.codexSessionsRoot
-        ? { codexSessionsRoot: this.codexSessionsRoot }
-        : {}),
-      isAgentRunning: (agent) =>
-        isAgentEffectivelyRunning(agent, { activeAgentIds, nowMs }),
-    });
+    return scanLifecycleWithContext(this.overviewContext());
   }
 
   /* ------------------ 遥测总控 / 链路追踪 / 0-Token 测评 / 跨会话监控 ------------------ */
@@ -1593,118 +1603,22 @@ export class OrchestratorService {
     return { ...next };
   }
 
-  /**
-   * 列出可认领的宿主会话候选（用于右侧面板未绑定会话时的认领卡片）：
-   * - 仅取有非空 hostConversationId 的流水线，按会话去重分组（每组取最新 updatedAt 的流水线）；
-   * - 统计该会话组内正在运行（running）的子 Agent 总数；
-   * - 排序：有运行中优先，其次 updatedAt 降序，最多返回 limit 条。
-   */
+  /** 列出可认领的宿主会话候选（用于右侧面板未绑定会话时的认领卡片，v2.4.0 委托 global-overview） */
   listSessionCandidates(limit = 6): SessionCandidate[] {
-    const pipelines = this.store.listPipelines();
-    const groups = new Map<string, PipelineRecord[]>();
-    for (const pipeline of pipelines) {
-      const conversationId = pipeline.hostConversationId?.trim();
-      if (!conversationId) continue;
-      const existing = groups.get(conversationId);
-      if (existing) existing.push(pipeline);
-      else groups.set(conversationId, [pipeline]);
-    }
-    if (groups.size === 0) return [];
-
-    const runningByPipeline = new Map<string, number>();
-    const activeAgentIds = new Set(this.activeHandles.keys());
-    const nowMs = Date.now();
-    for (const agent of this.store.listAgents()) {
-      if (
-        !isAgentEffectivelyRunning(agent, {
-          activeAgentIds,
-          nowMs,
-        })
-      ) {
-        continue;
-      }
-      runningByPipeline.set(
-        agent.pipelineId,
-        (runningByPipeline.get(agent.pipelineId) ?? 0) + 1,
-      );
-    }
-
-    const candidates: SessionCandidate[] = [];
-    for (const [conversationId, group] of groups) {
-      const sorted = [...group].sort((a, b) =>
-        b.updatedAt.localeCompare(a.updatedAt),
-      );
-      const latest = sorted[0];
-      if (!latest) continue;
-      const officialTitle = lookupAntigravityConversationTitle(conversationId);
-      const conversationTitle =
-        officialTitle ||
-        latest.hostConversationTitle?.trim() ||
-        sorted
-          .map((p) => p.hostConversationTitle?.trim())
-          .find((title): title is string => Boolean(title));
-      let runningAgents = 0;
-      for (const pipeline of sorted) {
-        runningAgents += runningByPipeline.get(pipeline.id) ?? 0;
-      }
-      candidates.push({
-        conversationId,
-        ...(conversationTitle ? { conversationTitle } : {}),
-        latestPipelineId: latest.id,
-        latestTitle: latest.title,
-        cwd: latest.cwd,
-        status: latest.status,
-        runningAgents,
-        updatedAt: latest.updatedAt,
-      });
-    }
-
-    candidates.sort((a, b) => {
-      const aRunning = a.runningAgents > 0 ? 1 : 0;
-      const bRunning = b.runningAgents > 0 ? 1 : 0;
-      if (aRunning !== bRunning) return bRunning - aRunning;
-      return b.updatedAt.localeCompare(a.updatedAt);
-    });
-
-    const max = Number.isFinite(limit) ? Math.max(0, Math.trunc(limit)) : 6;
-    return candidates.slice(0, max);
+    return listSessionCandidatesForStore(
+      this.store,
+      new Set(this.activeHandles.keys()),
+      limit,
+    );
   }
 
-  /** 跨会话全局监控：总控关闭时直接返回 { enabled: false, sessions: [] } */
+  /** 跨会话全局监控：总控关闭时直接返回 { enabled: false, sessions: [] }（v2.4.0 委托 global-overview） */
   monitorSessions(opts: {
     activeOnly?: boolean;
     includeEval?: boolean;
     limit?: number;
   } = {}): { enabled: boolean; sessions: SessionMonitorEntry[] } {
-    if (!this.telemetryCache.crossSessionMonitorEnabled) {
-      return { enabled: false, sessions: [] };
-    }
-    const cfg = this.getConfig();
-    const includeEval =
-      opts.includeEval !== false && this.telemetryCache.evalEnabled;
-    const activeAgentIds = new Set(this.activeHandles.keys());
-    const nowMs = Date.now();
-    const effectiveAgents = normalizeAgentsRunningStatus(
-      this.store.listAgents(),
-      { activeAgentIds, nowMs },
-    );
-    const sessions = buildCrossSessionMonitor({
-      pipelines: this.store.listPipelines(),
-      agents: effectiveAgents,
-      profiles: cfg.profiles,
-      includeEval,
-      activeOnly: opts.activeOnly,
-      limit: opts.limit,
-      evalForPipeline: includeEval
-        ? (pipelineId) => {
-            const report = this.buildEvalReport(pipelineId);
-            return report
-              ? { overallScore: report.overallScore, alerts: report.alerts }
-              : undefined;
-          }
-        : undefined,
-    });
-    return { enabled: true, sessions };
+    return monitorSessionsWithContext(this.overviewContext(), opts);
   }
 
   /** 链路追踪 + 0-Token 测评统一出口（严格尊重 traceEnabled / evalEnabled 开关） */
@@ -1745,17 +1659,7 @@ export class OrchestratorService {
   }
 
   private buildEvalReport(pipelineId: string): PipelineEvalReport | undefined {
-    const pipeline = this.store.getPipeline(pipelineId);
-    if (!pipeline) return undefined;
-    const cfg = this.getConfig();
-    const profile =
-      cfg.profiles.find((p) => p.id === pipeline.profileId) ?? cfg.profiles[0];
-    const agents = this.store.listAgents(pipelineId);
-    const ratio = profile
-      ? computeRatioBreakdown(pipeline, agents, profile)
-      : undefined;
-    const spans = this.store.listTraceSpans(pipelineId);
-    return this.evaluator.evaluate({ pipeline, agents, profile, ratio, spans });
+    return buildEvalReportWithContext(this.overviewContext(), pipelineId);
   }
 
   private traceIdFor(pipelineId: string): string {
@@ -1955,14 +1859,11 @@ export class OrchestratorService {
     pipelineId: string,
     delta: { inputTokens?: number; outputTokens?: number; steps?: number },
   ): PipelineRecord {
-    const pipeline = this.requirePipeline(pipelineId);
-    pipeline.primaryHostMetrics.inputTokens += delta.inputTokens ?? 0;
-    pipeline.primaryHostMetrics.outputTokens += delta.outputTokens ?? 0;
-    pipeline.primaryHostMetrics.steps += delta.steps ?? 0;
-    pipeline.updatedAt = new Date().toISOString();
-    this.store.savePipeline(pipeline);
-    this.broadcastChange(pipeline.id);
-    return pipeline;
+    return recordPrimaryHostUsageWithContext(
+      this.overviewContext(),
+      pipelineId,
+      delta,
+    );
   }
 
   /**
@@ -1981,211 +1882,33 @@ export class OrchestratorService {
   }
 
   /**
-   * 同步主 AI 宿主会话的真实增量消耗：
+   * 同步主 AI 宿主会话的真实增量消耗（v2.4.0 委托 global-overview）：
    * - Codex rollout：按 total_token_usage 与建库基线 primaryHostBaselineTokens 的差值精确增量；
    * - Antigravity transcript：保留原有相对 primaryHostBaselineBytes 的字节增长估算；
    * - 已收口（非 active）流水线直接跳过，且只读同步绝不修改 updatedAt（排序不被污染）。
    */
   private syncPrimaryHostUsage(pipeline: PipelineRecord): { currentBytes: number } {
-    if (pipeline.status !== 'active') {
-      return { currentBytes: 0 };
-    }
-    const enabled = this.getTelemetryConfig().supervisorEnabled !== false;
-    if (!enabled) {
-      return { currentBytes: 0 };
-    }
-    const createdAtMs = Date.parse(pipeline.createdAt);
-    const probeSample = this.hostProbes.measure(
-      pipeline.hostKind,
-      pipeline.hostConversationId,
-      {
-        cwd: pipeline.cwd,
-        ...(Number.isFinite(createdAtMs) ? { createdAtMs } : {}),
-        ...(pipeline.primaryHostRolloutPath
-          ? { preferredSourcePath: pipeline.primaryHostRolloutPath }
-          : {}),
-      },
-    );
-    let currentBytes = probeSample ? probeSample.bytes : 0;
-    if (!probeSample && pipeline.hostConversationId) {
-      currentBytes = measureConversationTranscriptBytes(
-        pipeline.hostConversationId,
-        this.brainRoot,
-      );
-    }
-
-    const recordedTotal =
-      pipeline.primaryHostMetrics.inputTokens +
-      pipeline.primaryHostMetrics.outputTokens;
-    let tokenIncreased = false;
-    let metadataDirty = false;
-
-    // 首次探测命中 rollout 但此前未固化路径时，补齐固化 primaryHostRolloutPath（不触碰 updatedAt）
-    const probeRolloutPath =
-      probeSample &&
-      probeSample.sourceKind === 'codex_rollout' &&
-      typeof probeSample.sourcePath === 'string'
-        ? probeSample.sourcePath.trim()
-        : '';
-    if (probeRolloutPath && !pipeline.primaryHostRolloutPath) {
-      pipeline.primaryHostRolloutPath = probeRolloutPath;
-      metadataDirty = true;
-    }
-
-    if (
-      probeSample &&
-      typeof probeSample.cacheHitRate === 'number' &&
-      pipeline.primaryHostMetrics.cacheHitRate !== probeSample.cacheHitRate
-    ) {
-      pipeline.primaryHostMetrics.cacheHitRate = probeSample.cacheHitRate;
-      metadataDirty = true;
-    }
-
-    if (
-      probeSample &&
-      probeSample.sourceKind === 'codex_rollout' &&
-      typeof probeSample.totalTokens === 'number' &&
-      probeSample.totalTokens > 0
-    ) {
-      const sessionTotal = probeSample.totalTokens;
-      if (pipeline.primaryHostSessionTotalTokens !== sessionTotal) {
-        pipeline.primaryHostSessionTotalTokens = sessionTotal;
-        metadataDirty = true;
-      }
-      if (pipeline.primaryHostTokenSource !== 'codex_rollout') {
-        pipeline.primaryHostTokenSource = 'codex_rollout';
-        metadataDirty = true;
-      }
-      if (pipeline.primaryHostBaselineTokens === undefined) {
-        // 首次探测旧流水线：已有记录视为历史消耗，基线 = 当前全会话 total - 已记录，避免双倍计算
-        pipeline.primaryHostBaselineTokens = Math.max(
-          0,
-          sessionTotal - recordedTotal,
-        );
-        metadataDirty = true;
-      }
-      if (pipeline.primaryHostBaselineBytes === undefined && currentBytes > 0) {
-        pipeline.primaryHostBaselineBytes = currentBytes;
-        metadataDirty = true;
-      }
-      const delta = Math.max(
-        0,
-        sessionTotal - pipeline.primaryHostBaselineTokens,
-      );
-      if (delta > recordedTotal) {
-        pipeline.primaryHostMetrics.inputTokens += delta - recordedTotal;
-        tokenIncreased = true;
-      }
-    } else if (probeSample?.sourceKind === 'codex_rollout') {
-      // Codex rollout 尚无 token_count：不做字节估算，等真实 total_token_usage 出现后按 0 基线精确增量
-    } else {
-      if (probeSample && probeSample.sourceKind === 'antigravity_transcript') {
-        if (pipeline.primaryHostSessionTotalTokens !== probeSample.estimatedTokens) {
-          pipeline.primaryHostSessionTotalTokens = probeSample.estimatedTokens;
-          metadataDirty = true;
-        }
-        if (pipeline.primaryHostTokenSource !== 'antigravity_transcript') {
-          pipeline.primaryHostTokenSource = 'antigravity_transcript';
-          metadataDirty = true;
-        }
-      }
-      if (pipeline.primaryHostBaselineBytes === undefined && currentBytes > 0) {
-        pipeline.primaryHostBaselineBytes = currentBytes;
-        metadataDirty = true;
-      }
-      const baseline = pipeline.primaryHostBaselineBytes ?? currentBytes;
-      const estimatedTotal = estimateTokensFromBytes(
-        Math.max(0, currentBytes - baseline),
-      );
-      if (estimatedTotal > recordedTotal) {
-        pipeline.primaryHostMetrics.inputTokens += estimatedTotal - recordedTotal;
-        tokenIncreased = true;
-      }
-    }
-
-    if (tokenIncreased) {
-      // 仅当 Token 真正增加时才推进 updatedAt 并落盘
-      pipeline.updatedAt = new Date().toISOString();
-      this.store.savePipeline(pipeline);
-    } else if (metadataDirty) {
-      // 仅同步口径元数据（cacheHitRate / sessionTotal / source），绝不触碰 updatedAt
-      this.store.savePipeline(pipeline);
-    }
-    return { currentBytes };
+    return syncPrimaryHostUsageWithContext(this.overviewContext(), pipeline);
   }
 
   /**
-   * MCP Server 每次工具交互时调用：记录保守基线 Token（即使无 transcript.jsonl 的宿主如 Codex，
-   * 也能反映主 AI 真实消耗变化）。
+   * MCP Server 每次工具交互时调用：记录保守基线 Token（v2.4.0 委托 global-overview）。
    */
   recordMcpInteractionCost(pipelineId: string | undefined, approxChars: number): void {
-    if (!pipelineId) return;
-    if (this.getTelemetryConfig().supervisorEnabled === false) return;
-    const pipeline = this.store.getPipeline(pipelineId);
-    if (!pipeline) return;
-    // 已收口流水线不再接收 MCP 交互计费，避免污染历史账单与 updatedAt 排序
-    if (pipeline.status !== 'active') return;
-    const chars = Number.isFinite(approxChars) && approxChars > 0 ? approxChars : 0;
-    const tokens = Math.max(200, Math.round(chars / 3.5));
-    pipeline.primaryHostMetrics.inputTokens += tokens;
-    pipeline.updatedAt = new Date().toISOString();
-    this.store.savePipeline(pipeline);
-    this.broadcastChange(pipeline.id);
+    recordMcpInteractionCostWithContext(
+      this.overviewContext(),
+      pipelineId,
+      approxChars,
+    );
   }
 
-  /** 评估当前流水线的主 AI 监督状态（先同步真实消耗，再产出告警与提醒） */
+  /** 评估当前流水线的主 AI 监督状态（v2.4.0 委托 global-overview：先同步真实消耗，再产出告警与提醒） */
   getSupervision(pipelineId?: string): SupervisorStatus {
-    const enabled = this.getTelemetryConfig().supervisorEnabled !== false;
-    const id = pipelineId ?? this.store.listPipelines()[0]?.id;
-    const pipeline = id ? this.store.getPipeline(id) : undefined;
-    if (!pipeline) {
-      return { enabled, overBudget: false, bypassDetected: false, alerts: [] };
-    }
-    const { currentBytes } = this.syncPrimaryHostUsage(pipeline);
-    const agents = this.store.listAgents(pipeline.id);
-    const cfg = this.getConfig();
-    const profile =
-      cfg.profiles.find((p) => p.id === pipeline.profileId) ?? cfg.profiles[0];
-    const ratio: RatioBreakdown = profile
-      ? computeRatioBreakdown(pipeline, agents, profile)
-      : {
-          targetStrongRatio: 0,
-          actualStrongRatio: 0,
-          strongTokens: 0,
-          standardTokens: 0,
-          cheapTokens: 0,
-          totalTokens: 0,
-          strongSteps: 0,
-          cheapSteps: 0,
-          byModel: [],
-          overBudget: false,
-        };
-    const hasLocalAgents = agents.some(
-      (a) =>
-        a.status === 'waiting_host' ||
-        (a.executionMode === 'local' &&
-          (a.status === 'running' || a.status === 'queued')),
-    );
-    const telemetry = this.telemetryCache;
-    // 将用户自定义治理阈值与遥测配置透传给监督器（未配置时由监督器回退默认阈值）
-    const supervisionParams = {
-      enabled,
-      pipeline,
-      ratio,
-      currentTranscriptBytes: currentBytes,
-      hasLocalAgents,
-      telemetry,
-      ...(typeof telemetry.warnTokens === 'number' && Number.isFinite(telemetry.warnTokens)
-        ? { warnTokens: telemetry.warnTokens }
-        : {}),
-    };
-    return evaluatePrimaryHostSupervision(
-      supervisionParams as Parameters<typeof evaluatePrimaryHostSupervision>[0],
-    );
+    return getSupervisionWithContext(this.overviewContext(), pipelineId);
   }
 
   /**
-   * 事件驱动的流水线等待（毫秒级响应，不空等满超时）：
+   * 事件驱动的流水线等待（毫秒级响应，不空等满超时；v2.4.0 委托 autonomous-loop）：
    * 供主 AI 调用，感知子 Agent 完成 / 等待宿主 / 超时，并返回最新简报。
    */
   async waitForPipeline(input: {
@@ -2204,587 +1927,16 @@ export class OrchestratorService {
     runningIds: string[];
     digest: string;
   }> {
-    const pipeline = this.requirePipeline(input.pipelineId);
-    const waitFor: 'all' | 'any' = input.waitFor === 'any' ? 'any' : 'all';
-    const rawTimeout = input.timeoutSeconds;
-    const timeoutSeconds = Math.min(
-      240,
-      Math.max(
-        1,
-        typeof rawTimeout === 'number' && Number.isFinite(rawTimeout)
-          ? Math.trunc(rawTimeout)
-          : 90,
-      ),
-    );
-    const explicitIds =
-      input.agentIds && input.agentIds.length > 0
-        ? new Set(input.agentIds)
-        : undefined;
-
-    const scopedAgents = (): AgentRunRecord[] => {
-      const all = this.store.listAgents(pipeline.id);
-      return explicitIds ? all.filter((a) => explicitIds.has(a.id)) : all;
-    };
-    const isBusy = (a: AgentRunRecord): boolean =>
-      a.status === 'running' || a.status === 'queued';
-    const targetsOf = (agents: AgentRunRecord[]): AgentRunRecord[] =>
-      explicitIds ? agents : agents.filter((a) => a.executionMode === 'local');
-
-    const initialInFlightIds = new Set(
-      targetsOf(scopedAgents())
-        .filter(isBusy)
-        .map((a) => a.id),
-    );
-
-    return new Promise((resolve) => {
-      let settled = false;
-      let interval: ReturnType<typeof setInterval> | undefined;
-      let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
-
-      const buildResult = (done: boolean, timedOut: boolean) => {
-        const agents = scopedAgents();
-        const completedIds = agents
-          .filter((a) => a.status === 'completed')
-          .map((a) => a.id);
-        const failedIds = agents
-          .filter((a) => a.status === 'failed')
-          .map((a) => a.id);
-        // paused / aborted 同属人工中止态，一并归入 pausedIds
-        const pausedIds = agents
-          .filter((a) => a.status === 'paused' || a.status === 'aborted')
-          .map((a) => a.id);
-        const waitingHostIds = agents
-          .filter((a) => a.status === 'waiting_host')
-          .map((a) => a.id);
-        const runningIds = agents.filter(isBusy).map((a) => a.id);
-        let digest = '';
-        try {
-          digest = this.getPipelineDigest(pipeline.id);
-        } catch {
-          digest = '';
-        }
-        return {
-          pipelineId: pipeline.id,
-          done,
-          timedOut,
-          completedIds,
-          failedIds,
-          pausedIds,
-          waitingHostIds,
-          runningIds,
-          digest,
-        };
-      };
-
-      const cleanup = () => {
-        if (interval) clearInterval(interval);
-        if (timeoutTimer) clearTimeout(timeoutTimer);
-        this.events.off('change', onChange);
-      };
-
-      const finish = (done: boolean, timedOut: boolean) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(buildResult(done, timedOut));
-      };
-
-      const evaluate = () => {
-        if (settled) return;
-        const agents = scopedAgents();
-        const targetAgents = targetsOf(agents);
-        const inFlightTargets = targetAgents.filter(isBusy);
-        const waitingHostAgents = agents.filter(
-          (a) => a.status === 'waiting_host',
-        );
-        const localInFlight = agents.filter(
-          (a) => a.executionMode === 'local' && isBusy(a),
-        );
-
-        // 条件 1：有 waiting_host 子 Agent 且所有本地子 Agent 均已不在途 -> 立刻返回提醒主 AI 别干等自己
-        if (waitingHostAgents.length > 0 && localInFlight.length === 0) {
-          finish(true, false);
-          return;
-        }
-
-        if (waitFor === 'any') {
-          // 原本就没有在途目标 -> 直接返回
-          if (initialInFlightIds.size === 0) {
-            finish(true, false);
-            return;
-          }
-          const anyTerminal = targetAgents.some(
-            (a) => initialInFlightIds.has(a.id) && this.isTerminalAgentStatus(a.status),
-          );
-          if (anyTerminal) {
-            finish(true, false);
-          }
-          return;
-        }
-
-        // waitFor === 'all'（默认）：全部目标本地子 Agent 均非 running/queued
-        if (inFlightTargets.length === 0) {
-          finish(true, false);
-        }
-      };
-
-      function onChange(payload: { pipelineId?: string } | undefined): void {
-        if (!payload || !payload.pipelineId || payload.pipelineId === pipeline.id) {
-          evaluate();
-        }
-      }
-
-      this.events.on('change', onChange);
-      // 安全定时兜底：外部状态变化（无事件触发）也能在 1s 内被感知
-      interval = setInterval(evaluate, 1000);
-      timeoutTimer = setTimeout(() => finish(false, true), timeoutSeconds * 1000);
-      // 立即评估一次：条件已满足时毫秒级返回
-      evaluate();
-    });
+    return waitForPipelineWithContext(this.autonomousLoopContext(), input);
   }
 
-  /** 按拼好饭档位或显式角色派发一个子 Agent（异步运行，立刻返回记录） */
-  async spawnAgent(input: {
-    pipelineId?: string;
-    title?: string;
-    cwd?: string;
-    phase?: PipelinePhase;
-    roleId?: string;
-    prompt: string;
-    reasoningEffort?: ReasoningEffort;
-    maxSteps?: number;
-    skills?: string[];
-    mcpHints?: string[];
-    workspaceMode?: 'shared' | 'worktree';
-    consecutiveFailures?: number;
-    conversationId?: string;
-    conversationTitle?: string;
-    /** 内部选项：是否写入 pipeline.agentIds（自动只读审核旁路默认不写入，保持主实现链锚点稳定） */
-    recordInPipelineAgentIds?: boolean;
-    /** v1.0.0 DAG 血缘：前置依赖节点 ID 列表 */
-    parentNodeIds?: string[];
-    /** v1.0.0 入边语义类型 */
-    edgeKind?: DagEdgeKind;
-    /** v1.0.0 入边展示文案 */
-    edgeLabel?: string;
-    /** v1.0.0 当前任务链第几轮尝试（从 1 开始） */
-    attempt?: number;
-    /** v1.0.0 当前任务链最大允许轮次 */
-    maxAttempts?: number;
-    /** v1.0.0 同任务重试链初始节点 ID */
-    rootAgentId?: string;
-    /** v1.0.0 节点来源 */
-    origin?: AgentRunRecord['origin'];
-    /** v1.0.0 以 --resume 接力旧节点的外部会话（旧节点保持终态不被覆盖） */
-    resumeSessionId?: string;
-    /** v2.2.2：显式要求放弃旧会话，新开干净子 Agent（忽略 resumeSessionId） */
-    freshSession?: boolean;
-    /** v1.1.0：可选父/前驱节点引用（重试/续跑时指向上一轮尝试） */
-    parentAgentId?: string;
-    /** v1.1.0：是否标记为内部主 Agent（通常仅内部主 Agent 自身） */
-    isInternalBoss?: boolean;
-    /** v1.1.0：任务拓扑语义（分工/赛马/交接/审核/打回修复） */
-    taskPattern?: AgentRunRecord['taskPattern'];
-    /** v1.1.0：赛马/分工分组标识（同组节点共享分组） */
-    taskGroup?: string;
-    /** v1.1.0：可选父 Agent ID 列表（支持 agent ID 或 gate:<id>；审核员/下游节点直接按这些父节点连边） */
-    parentAgentIds?: string[];
-  }): Promise<{ pipeline: PipelineRecord; agent: AgentRunRecord; escalated: boolean }> {
-    const cfg = this.getConfig();
-    const pipeline = input.pipelineId
-      ? this.requirePipeline(input.pipelineId)
-      : this.createPipeline({
-          title: input.title ?? input.prompt.slice(0, 48),
-          cwd: input.cwd ?? process.cwd(),
-          conversationId: input.conversationId,
-          conversationTitle: input.conversationTitle,
-        });
-
-    // 复用已有流水线时，若原流水线尚未绑定宿主会话，则顺手补填
-    if (!pipeline.hostConversationId && input.conversationId) {
-      pipeline.hostConversationId = input.conversationId;
-      if (input.conversationTitle && !pipeline.hostConversationTitle) {
-        pipeline.hostConversationTitle = input.conversationTitle;
-      }
-    }
-    if (input.pipelineId && input.conversationId) {
-      this.assertPipelineAccess(pipeline, input.conversationId);
-    }
-
-    const runtime = normalizeRuntime(cfg.runtime);
-    const profile =
-      cfg.profiles.find((p) => p.id === pipeline.profileId) ?? cfg.profiles[0];
-    const phase: PipelinePhase = input.phase ?? 'implement';
-    const resolved = resolveRoleForPhase({
-      profile,
-      roles: cfg.roles,
-      phase,
-      consecutiveFailures: input.consecutiveFailures ?? 0,
-      overrideRoleId: input.roleId,
-      hostKind: pipeline.hostKind,
-    });
-
-    const resolvedAdapter = this.adapters.get(resolved.role.modelConfig.adapter);
-    if (resolvedAdapter?.executionMode !== 'host-delegated') {
-      const liveLocalAgentsInPipeline = this.store
-        .listAgents(pipeline.id)
-        .filter(
-          (a) =>
-            a.executionMode === 'local' &&
-            (a.status === 'running' || a.status === 'queued'),
-        ).length;
-      if (liveLocalAgentsInPipeline >= runtime.maxConcurrentAgents) {
-        throw new Error(
-          `当前流水线运行中的子 Agent 已达并发上限 ${runtime.maxConcurrentAgents}（${liveLocalAgentsInPipeline}/${runtime.maxConcurrentAgents}），请等待收尾或前往「AgentSidecar 总控」调高 maxConcurrentAgents`,
-        );
-      }
-    }
-
-    const globalAddon = runtime.globalSystemAddon.trim();
-    const mergedSystemAddon = [resolved.role.systemPromptAddon, globalAddon]
-      .filter((part): part is string => Boolean(part && part.trim()))
-      .join('\n');
-    const role: RoleSpec = {
-      ...resolved.role,
-      ...(mergedSystemAddon ? { systemPromptAddon: mergedSystemAddon } : {}),
-      modelConfig: {
-        ...resolved.role.modelConfig,
-        reasoningEffort:
-          input.reasoningEffort ?? resolved.role.modelConfig.reasoningEffort,
-        maxSteps:
-          input.maxSteps ??
-          resolved.role.modelConfig.maxSteps ??
-          runtime.defaultMaxSteps,
-      },
-    };
-
-    let adapter = this.adapters.get(role.modelConfig.adapter);
-    let adapterFallbackNote: string | undefined;
-    // v2.0.0：惰性本机 CLI 探测——正常派发不再无条件全量扫描 PATH；
-    // 仅当找不到目标适配器，或目标适配器（非 host-delegated）自报 isAvailable() === false 时，
-    // 才按需调用 probeAdapters() 查找可回退 CLI，避免每次派发产生额外探测开销。
-    let probeStatuses: AdapterProbeStatus[] | undefined;
-    const getProbeStatuses = (): AdapterProbeStatus[] => {
-      if (!probeStatuses) probeStatuses = this.probeAdapters();
-      return probeStatuses;
-    };
-
-    // v2.0.0：动态本机 CLI 探测 + 自动回退
-    // 若角色指向的适配器尚未注册但属于内置零配置 CLI 配方（claude / gemini / opencode / pi），
-    // 本机已安装时自动套用配方热注册。
-    if (!adapter) {
-      const requestedId = role.modelConfig.adapter;
-      const recipe = getBuiltinCliRecipe(requestedId);
-      if (!recipe) {
-        throw new Error(`未注册的适配器: ${requestedId}`);
-      }
-      const statuses = getProbeStatuses();
-      const requestedStatus = statuses.find((item) => item.id === requestedId);
-      if (requestedStatus?.available && requestedStatus.resolvedPath) {
-        const autoAdapter = new CustomCliAdapter({
-          id: recipe.id,
-          displayName: recipe.displayName,
-          command: requestedStatus.resolvedPath,
-          argsTemplate: [...recipe.argsTemplate],
-          ...(recipe.resumeArgsTemplate
-            ? { resumeArgsTemplate: [...recipe.resumeArgsTemplate] }
-            : {}),
-          parser: recipe.parser,
-        });
-        this.adapters.register(autoAdapter);
-        adapter = autoAdapter;
-      } else {
-        const fallback = this.pickFallbackAdapter(requestedId, statuses);
-        if (!fallback) {
-          throw new Error(
-            this.buildNoLocalCliError(role, requestedId, requestedStatus?.reason),
-          );
-        }
-        adapterFallbackNote =
-          `角色 ${role.id} 指向的适配器「${recipe.displayName}」本机不可用` +
-          `（${requestedStatus?.reason ?? '未安装'}），已自动回退到本机已安装的 ` +
-          `${fallback.adapter.displayName}（${fallback.adapter.id}）` +
-          `${fallback.status.resolvedPath ? `：${fallback.status.resolvedPath}` : ''}`;
-        role.modelConfig = {
-          ...role.modelConfig,
-          adapter: fallback.adapter.id,
-          model: this.defaultModelForFallbackAdapter(
-            fallback.adapter.id,
-            role.modelConfig.model,
-          ),
-        };
-        adapter = fallback.adapter;
-      }
-    }
-    if (!adapter) {
-      throw new Error(`未注册的适配器: ${role.modelConfig.adapter}`);
-    }
-    const activeAdapter: WorkerAdapter = adapter;
-
-    // 已注册的本地 CLI 适配器本机未安装/不可用时，自动回退到本机实际已安装的可用外部 CLI
-    // （优先级 reasonix → dsh → codex → claude → gemini → opencode → pi），并在事件日志透明记录；
-    // 若本机没有任何可用外部 CLI，抛出清晰友好的错误并列出安装命令与 doctor 指引。
-    // host-delegated 由宿主内建模型托管，不依赖本机 CLI，绝不允许触发本地 CLI 回退。
-    const isHostDelegatedAdapter =
-      activeAdapter.executionMode === 'host-delegated' ||
-      activeAdapter.id === 'host-delegated' ||
-      role.modelConfig.adapter === 'host-delegated';
-    // 适配器自报可用性（内置本地 CLI 适配器做纯文件系统快速自检，测试注入的 mock 适配器可显式声明）：
-    // 仅当非宿主托管且显式声明不可用（isAvailable() === false）时，才惰性探测并回退到其他本机 CLI。
-    let declaredAvailable: boolean | undefined;
-    if (
-      !isHostDelegatedAdapter &&
-      activeAdapter.executionMode === 'local' &&
-      activeAdapter.id !== 'openai-compat' &&
-      typeof activeAdapter.isAvailable === 'function'
-    ) {
-      try {
-        declaredAvailable = Boolean(await activeAdapter.isAvailable());
-      } catch {
-        declaredAvailable = undefined;
-      }
-    }
-    if (
-      !isHostDelegatedAdapter &&
-      activeAdapter.executionMode === 'local' &&
-      activeAdapter.id !== 'openai-compat' &&
-      declaredAvailable === false
-    ) {
-      const statuses = getProbeStatuses();
-      const targetProbeStatus = statuses.find(
-        (item) => item.id === activeAdapter.id,
-      );
-      const fallback = this.pickFallbackAdapter(activeAdapter.id, statuses);
-      if (!fallback) {
-        throw new Error(
-          this.buildNoLocalCliError(role, activeAdapter.id, targetProbeStatus?.reason),
-        );
-      }
-      adapterFallbackNote =
-        `角色 ${role.id} 指向的适配器「${activeAdapter.displayName}」本机不可用` +
-        `（${targetProbeStatus?.reason ?? '未安装'}），已自动回退到本机已安装的 ` +
-        `${fallback.adapter.displayName}（${fallback.adapter.id}）` +
-        `${fallback.status.resolvedPath ? `：${fallback.status.resolvedPath}` : ''}`;
-      role.modelConfig = {
-        ...role.modelConfig,
-        adapter: fallback.adapter.id,
-        model: this.defaultModelForFallbackAdapter(
-          fallback.adapter.id,
-          role.modelConfig.model,
-        ),
-      };
-      adapter = fallback.adapter;
-    }
-
-    // v1.1.0 拟人化命名 + 引擎/真实模型元数据 + 对话权限快照（v1.6.0：提前到编译前以便注入团队花名册）
-    const agentId = `ag-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`;
-    const existingPipelineAgents = this.store.listAgents(pipeline.id);
-    const fallbackParentNode = [...(input.parentNodeIds ?? [])]
-      .reverse()
-      .map((nodeId) => this.store.getAgent(nodeId))
-      .find((candidate): candidate is AgentRunRecord => Boolean(candidate));
-    const resolvedParentAgentId = input.parentAgentId ?? fallbackParentNode?.id;
-    const inheritRefId = input.rootAgentId ?? resolvedParentAgentId;
-    const inheritedAgent =
-      (inheritRefId
-        ? existingPipelineAgents.find((a) => a.id === inheritRefId) ??
-          this.store.getAgent(inheritRefId)
-        : undefined) ?? (input.rootAgentId ? fallbackParentNode : undefined);
-    const resolvedRootAgentId =
-      input.rootAgentId ?? inheritedAgent?.rootAgentId ?? inheritRefId;
-    const existingDisplayNames = existingPipelineAgents
-      .map((a) => a.displayName)
-      .filter((name): name is string => typeof name === 'string' && name.trim().length > 0);
-    const displayName =
-      (typeof inheritedAgent?.displayName === 'string'
-        ? inheritedAgent.displayName.trim()
-        : '') ||
-      assignAgentDisplayName({
-        roleId: role.id,
-        roleLabel: role.label,
-        archetype: role.archetype,
-        phase,
-        isInternalBoss: input.isInternalBoss === true,
-        existingNames: existingDisplayNames,
-      });
-    const harness =
-      (typeof adapter.harness === 'string' && adapter.harness.trim()) ||
-      normalizeHarnessLabel(adapter.id, adapter.displayName, pipeline.hostKind);
-    const allowHumanChat = role.allowHumanChat ?? true;
-
-    // v1.6.0：全员互知人名——编译子 Agent prompt 时注入团队花名册、自身称呼与上游父节点拟人名
-    const rosterBossAgent = existingPipelineAgents.find(
-      (a) => a.isInternalBoss === true,
-    );
-    const rosterLine = buildTeamRosterSummary(
-      pipeline,
-      existingPipelineAgents,
-      rosterBossAgent,
-    );
-    const parentRosterRecord =
-      [
-        ...(resolvedParentAgentId ? [resolvedParentAgentId] : []),
-        ...(input.parentAgentIds ?? []),
-        ...(input.parentNodeIds ?? []),
-      ]
-        .map(
-          (nodeId) =>
-            existingPipelineAgents.find((a) => a.id === nodeId) ??
-            this.store.getAgent(nodeId),
-        )
-        .find((candidate): candidate is AgentRunRecord => Boolean(candidate)) ??
-      fallbackParentNode;
-    const parentRosterName = parentRosterRecord
-      ? parentRosterRecord.displayName?.trim() ||
-        fallbackDisplayNameForAgent(parentRosterRecord, [])
-      : undefined;
-    const teamContextLines = [
-      '# 团队上下文契约（全员互知人名）',
-      `${rosterLine}；你的称呼：${displayName}`,
-      ...(parentRosterName ? [`上游交接自：${parentRosterName}`] : []),
-    ];
-
-    const compiled = await this.promptPipeline.compile({
-      cwd: pipeline.cwd,
-      role,
-      userPrompt: input.prompt,
-      skills: input.skills,
-      mcpHints: input.mcpHints,
-      contextSections: [teamContextLines.join('\n')],
-    });
-
-    const now = new Date().toISOString();
-    const retryPolicy = resolveRetryPolicy(cfg.retryPolicy);
-    const attempt = Math.max(1, Math.trunc(input.attempt ?? 1));
-    const maxAttempts = Math.max(
-      attempt,
-      Math.trunc(input.maxAttempts ?? 1 + retryPolicy.maxAutoRetries),
-    );
-    // v2.2.2：freshSession: true 时强制放弃旧会话 ID，新开干净子 Agent
-    const resumeSessionId =
-      input.freshSession === true ? undefined : input.resumeSessionId;
-    const resolvedOrigin: AgentRunRecord['origin'] =
-      input.origin ??
-      (pipeline.origin === 'internal_boss' ||
-      Boolean(this.store.loadBossState(pipeline.id)?.bossAgentId)
-        ? 'internal_boss'
-        : 'external_host');
-
-    const agent: AgentRunRecord = {
-      id: agentId,
-      pipelineId: pipeline.id,
-      phase,
-      roleId: role.id,
-      roleLabel: role.label,
-      archetype: role.archetype,
-      adapter: adapter.id,
-      executionMode: adapter.executionMode,
-      model: role.modelConfig.model,
-      costTier: role.modelConfig.costTier,
-      reasoningEffort: role.modelConfig.reasoningEffort,
-      permissionMode: role.permissionMode,
-      cwd: pipeline.cwd,
-      workspaceMode: input.workspaceMode ?? 'shared',
-      status: adapter.executionMode === 'host-delegated' ? 'waiting_host' : 'running',
-      ...(resumeSessionId ? { sessionId: resumeSessionId } : {}),
-      userPrompt: input.prompt,
-      compiledPrompt: compiled.compiledPrompt,
-      injectedSkills: compiled.resolvedSkills,
-      injectedMcpHints: compiled.resolvedMcpHints,
-      createdAt: now,
-      updatedAt: now,
-      metrics: { inputTokens: 0, outputTokens: 0, steps: 0 },
-      ...(input.parentNodeIds && input.parentNodeIds.length > 0
-        ? { parentNodeIds: [...input.parentNodeIds] }
-        : {}),
-      ...(input.edgeKind ? { edgeKind: input.edgeKind } : {}),
-      ...(input.edgeLabel ? { edgeLabel: input.edgeLabel } : {}),
-      attempt,
-      maxAttempts,
-      ...(resolvedRootAgentId ? { rootAgentId: resolvedRootAgentId } : {}),
-      ...(resolvedParentAgentId ? { parentAgentId: resolvedParentAgentId } : {}),
-      ...(resolvedOrigin ? { origin: resolvedOrigin } : {}),
-      displayName,
-      harness,
-      allowHumanChat,
-      ...(input.isInternalBoss === true ? { isInternalBoss: true } : {}),
-      ...(input.taskPattern ? { taskPattern: input.taskPattern } : {}),
-      ...(input.taskGroup && input.taskGroup.trim()
-        ? { taskGroup: input.taskGroup.trim() }
-        : {}),
-      ...(input.parentAgentIds && input.parentAgentIds.length > 0
-        ? { parentAgentIds: [...input.parentAgentIds] }
-        : {}),
-      schemaVersion: TELEMETRY_SCHEMA_VERSION,
-    };
-
-    if (input.recordInPipelineAgentIds !== false) {
-      pipeline.agentIds.push(agent.id);
-    }
-    pipeline.updatedAt = now;
-    // 记录派发瞬间宿主会话 transcript/会话文件字节数，供监督器判断主 AI 是否绕过拼好饭干重活
-    if (
-      pipeline.hostConversationId ||
-      pipeline.hostKind?.trim().toLowerCase() === 'codex'
-    ) {
-      const createdAtMs = Date.parse(pipeline.createdAt);
-      const spawnBytes = this.measureHostConversationBytes(
-        pipeline.hostKind,
-        pipeline.hostConversationId,
-        {
-          cwd: pipeline.cwd,
-          ...(Number.isFinite(createdAtMs) ? { createdAtMs } : {}),
-        },
-      );
-      if (pipeline.primaryHostBaselineBytes === undefined && spawnBytes > 0) {
-        pipeline.primaryHostBaselineBytes = spawnBytes;
-      }
-      pipeline.lastSpawnHostBytes = spawnBytes;
-    }
-    this.store.savePipeline(pipeline);
-    this.store.saveAgent(agent);
-
-    this.emitEvent(pipeline.id, agent.id, {
-      kind: 'run_started',
-      title: `启动 ${agent.roleLabel} (${agent.model})`,
-      text: resolved.escalated
-        ? `触发升级路由 -> ${agent.roleLabel} | 阶段=${phase}`
-        : `阶段=${phase} | 思考深度=${agent.reasoningEffort ?? 'default'}`,
-    });
-
-    if (adapterFallbackNote) {
-      this.emitEvent(pipeline.id, agent.id, {
-        kind: 'status_changed',
-        title: '适配器自动回退',
-        text: adapterFallbackNote,
-        data: { requestedAdapter: resolved.role.modelConfig.adapter, fallbackAdapter: adapter.id },
-      });
-    }
-
-    if (resolved.escalated && this.tracer.enabled) {
-      this.tracer.recordInstantSpan({
-        traceId: this.traceIdFor(pipeline.id),
-        kind: 'escalation',
-        name: `升级路由 -> ${agent.roleLabel} (${agent.model})`,
-        pipelineId: pipeline.id,
-        ...(pipeline.hostConversationId
-          ? { hostConversationId: pipeline.hostConversationId }
-          : {}),
-        agentId: agent.id,
-        adapter: agent.adapter,
-        model: agent.model,
-        costTier: agent.costTier,
-        status: 'ok',
-        attributes: {
-          phase,
-          roleId: agent.roleId,
-          consecutiveFailures: input.consecutiveFailures ?? 0,
-        },
-      });
-    }
-
-    this.launchAdapterTurn(agent, role, compiled.compiledPrompt, resumeSessionId);
-    return { pipeline, agent, escalated: resolved.escalated };
+  /** 按拼好饭档位或显式角色派发一个子 Agent（异步运行，立刻返回记录；v2.4.0 委托 agent-executor） */
+  async spawnAgent(input: SpawnAgentOptions): Promise<{
+    pipeline: PipelineRecord;
+    agent: AgentRunRecord;
+    escalated: boolean;
+  }> {
+    return executeSpawnAgent(this.agentExecutorContext(), input);
   }
 
   /**
@@ -2958,7 +2110,13 @@ export class OrchestratorService {
         source.failureDiagnosis ?? diagnoseAgentRecord(source);
       source.failureDiagnosis = diagnosis;
       const reason = `${diagnosis.title}（${diagnosis.category}）：${diagnosis.detail}`;
-      const reported = this.reportAgentToHost(source, pipeline, diagnosis, reason);
+      const reported = reportAgentToHostWithContext(
+        this.agentExecutorContext(),
+        source,
+        pipeline,
+        diagnosis,
+        reason,
+      );
       const reportText = buildHostFailureReportText({
         pipeline,
         agent: source,
@@ -3058,7 +2216,7 @@ export class OrchestratorService {
     if (input.status === 'completed' || input.status === 'failed') {
       agent.finishedAt = agent.updatedAt;
     }
-    this.persistReviewVerdictIfApplicable(agent);
+    persistReviewVerdictIfApplicable(agent);
     this.store.saveAgent(agent);
 
     this.emitEvent(agent.pipelineId, agent.id, {
@@ -3096,105 +2254,9 @@ export class OrchestratorService {
     return agent;
   }
 
-  /** 执行 0-Token 确定性门禁（编译 / 单测 / Lint） */
-  async runGate(input: {
-    pipelineId: string;
-    name: string;
-    command: string;
-    /** v2.2.0：显式声明门禁分层（build / regression / functional / check）；不传时按名称与命令自动推断 */
-    kind?: GateKind;
-    timeoutMs?: number;
-    /** v1.0.0 DAG：该次门禁依赖的前置节点 ID（通常为触发门禁的子 Agent） */
-    parentNodeIds?: string[];
-    /** v1.2.0：显式声明该门禁检查哪些 Agent 的产出（与 parentNodeIds 兼容合并，用于 DAG 真实连线） */
-    targetAgentIds?: string[];
-  }): Promise<GateCheckResult> {
-    const pipeline = this.requirePipeline(input.pipelineId);
-    const gateKind = inferGateKind(input.name, input.command, input.kind);
-    const targetAgentIds = Array.from(
-      new Set(
-        [...(input.targetAgentIds ?? []), ...(input.parentNodeIds ?? [])]
-          .filter((id): id is string => typeof id === 'string')
-          .map((id) => id.trim())
-          .filter((id) => id.length > 0),
-      ),
-    );
-    const gateSpan = this.tracer.enabled
-      ? this.tracer.startSpan({
-          traceId: this.traceIdFor(pipeline.id),
-          kind: 'gate',
-          name: `门禁 · ${input.name}`,
-          pipelineId: pipeline.id,
-          ...(pipeline.hostConversationId
-            ? { hostConversationId: pipeline.hostConversationId }
-            : {}),
-          attributes: { command: input.command },
-        })
-      : undefined;
-    let result: GateCheckResult;
-    try {
-      result = await this.gateRunner.run({
-        name: input.name,
-        command: input.command,
-        cwd: pipeline.cwd,
-        timeoutMs: input.timeoutMs,
-      });
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.tracer.finishSpan(gateSpan, {
-        status: 'error',
-        attributes: { gateName: input.name, error: message.slice(0, 200) },
-      });
-      throw err;
-    }
-    if (targetAgentIds.length > 0) {
-      result = { ...result, targetAgentIds: [...targetAgentIds] };
-    }
-    result = { ...result, kind: gateKind };
-    pipeline.gates.push(result);
-    const gateHistoryEntry: NonNullable<PipelineRecord['gateHistory']>[number] = {
-      id: result.id,
-      command: input.command,
-      kind: gateKind,
-      passed: result.passed,
-      exitCode: result.exitCode,
-      durationMs: result.durationMs,
-      ...(result.outputTail
-        ? { outputSnippet: result.outputTail.slice(-300) }
-        : {}),
-      ...(targetAgentIds.length > 0
-        ? { targetAgentIds: [...targetAgentIds] }
-        : {}),
-      ts: result.ts || new Date().toISOString(),
-    };
-    const nextGateHistory = [...(pipeline.gateHistory ?? []), gateHistoryEntry];
-    pipeline.gateHistory =
-      nextGateHistory.length > 200
-        ? nextGateHistory.slice(-200)
-        : nextGateHistory;
-    pipeline.updatedAt = new Date().toISOString();
-    this.store.savePipeline(pipeline);
-
-    this.tracer.finishSpan(gateSpan, {
-      status: result.passed ? 'ok' : 'error',
-      attributes: {
-        gateName: result.name,
-        exitCode: result.exitCode,
-        passed: result.passed,
-        durationMs: result.durationMs,
-      },
-    });
-
-    const anchorAgentId = pipeline.agentIds[pipeline.agentIds.length - 1] ?? 'system';
-    this.emitEvent(pipeline.id, anchorAgentId, {
-      kind: 'gate_result',
-      title: `${result.passed ? 'PASS' : 'FAIL'} 门禁: ${result.name}`,
-      text: result.passed
-        ? `命令通过 (${Math.round(result.durationMs / 1000)}s)`
-        : result.outputTail.slice(-800),
-      data: { exitCode: result.exitCode, durationMs: result.durationMs },
-    });
-    return result;
+  /** 执行 0-Token 确定性门禁（编译 / 单测 / Lint；v2.4.0 委托 gate-runner） */
+  async runGate(input: RunGateInput): Promise<GateCheckResult> {
+    return runGateWithContext(this.gateRunnerContext(), input);
   }
 
   /** 5 秒 TTL 节流读取工作区 git 改动清单，避免 UI 1.5s 轮询反复 spawn git status */
@@ -3283,7 +2345,7 @@ export class OrchestratorService {
       allPipelines,
       scopedConversationId,
       followHost,
-    );
+    ).filter((p) => !followHost || pipelineMatchesFollowHost(p, followHost));
     const snapshotNowMs = Date.now();
     const snapshotActiveAgentIds = new Set(this.activeHandles.keys());
     const snapshotAgentsByPipeline = this.groupAgentsByPipeline();
@@ -3882,99 +2944,15 @@ export class OrchestratorService {
   }
 
   /**
-   * 0-Token 自治闭环（彻底替代外部黑盒脚本）：
+   * 0-Token 自治闭环（彻底替代外部黑盒脚本；v2.4.0 委托 autonomous-loop）：
    * 立即创建/复用流水线并启动首轮 implement 子 Agent，随后在后台异步执行
    * 「等待子 Agent 终态 -> 确定性门禁 -> 失败自动 repair（连续失败触发拼好饭升级）-> 收口」循环。
    * 本方法绝不等待子 Agent 结束，可在 MCP 工具中安全调用而不触发超时。
    */
-  async runAutonomousLoop(input: {
-    pipelineId?: string;
-    title?: string;
-    cwd?: string;
-    profileId?: RatioProfileId;
-    prompt: string;
-    gateName?: string;
-    gateCommand?: string;
-    gateCommands?: Array<{ name: string; command: string }>;
-    maxRepairRounds?: number;
-    enableAutoReview?: boolean;
-    maxReviewRounds?: number;
-    reviewRoleId?: string;
-    skills?: string[];
-    reasoningEffort?: ReasoningEffort;
-    conversationId?: string;
-    conversationTitle?: string;
-  }): Promise<AutonomousLoopResult> {
-    let pipeline: PipelineRecord;
-    if (input.pipelineId) {
-      pipeline = this.requirePipeline(input.pipelineId);
-      if (input.conversationId) {
-        this.assertPipelineAccess(pipeline, input.conversationId);
-      }
-      if (input.profileId && pipeline.profileId !== input.profileId) {
-        const cfg = this.getConfig();
-        if (cfg.profiles.some((p) => p.id === input.profileId)) {
-          pipeline = this.updatePipelineProfile(pipeline.id, input.profileId);
-        }
-      }
-      // 复用已有流水线时，若原流水线尚未绑定宿主会话，则顺手补填
-      if (!pipeline.hostConversationId && input.conversationId) {
-        pipeline.hostConversationId = input.conversationId;
-        if (input.conversationTitle && !pipeline.hostConversationTitle) {
-          pipeline.hostConversationTitle = input.conversationTitle;
-        }
-        pipeline.updatedAt = new Date().toISOString();
-        this.store.savePipeline(pipeline);
-      }
-    } else {
-      pipeline = this.createPipeline({
-        title: input.title ?? input.prompt.slice(0, 48),
-        cwd: input.cwd ?? process.cwd(),
-        profileId: input.profileId,
-        conversationId: input.conversationId,
-        conversationTitle: input.conversationTitle,
-      });
-    }
-
-    const gates = normalizeAutonomousGates(input);
-    const { pipeline: startedPipeline, agent } = await this.spawnAgent({
-      pipelineId: pipeline.id,
-      phase: 'implement',
-      prompt: input.prompt,
-      skills: input.skills,
-      reasoningEffort: input.reasoningEffort,
-      conversationId: input.conversationId,
-      conversationTitle: input.conversationTitle,
-    });
-
-    const pipelineId = startedPipeline.id;
-    const initialAgentId = agent.id;
-    const maxRepairRounds = normalizeMaxRepairRounds(input.maxRepairRounds);
-    const maxReviewRounds = normalizeMaxReviewRounds(input.maxReviewRounds);
-    const enableAutoReview = input.enableAutoReview !== false && maxReviewRounds > 0;
-    const loopResult: AutonomousLoopResult = {
-      pipeline: this.store.getPipeline(pipelineId) ?? startedPipeline,
-      initialAgentId,
-      reviewEnabled: enableAutoReview,
-      reviewRoundsUsed: 0,
-      reviewAgentIds: [],
-    };
-
-    void this.startAutonomousLoopBackground({
-      pipelineId,
-      initialAgentId,
-      prompt: input.prompt,
-      gates,
-      maxRepairRounds,
-      enableAutoReview,
-      maxReviewRounds,
-      reviewRoleId: input.reviewRoleId,
-      skills: input.skills,
-      reasoningEffort: input.reasoningEffort,
-      loopResult,
-    });
-
-    return loopResult;
+  async runAutonomousLoop(
+    input: RunAutonomousLoopInput,
+  ): Promise<AutonomousLoopResult> {
+    return runAutonomousLoopWithContext(this.autonomousLoopContext(), input);
   }
 
   /**
@@ -4049,55 +3027,6 @@ export class OrchestratorService {
       title: pipeline.title,
       profileId: pipeline.profileId,
     };
-  }
-
-  /** 统一的自治闭环后台启动器：记录完整收尾 Promise，供内部主 Agent 等待闭环结束后回流审核 */
-  private startAutonomousLoopBackground(params: {
-    pipelineId: string;
-    initialAgentId: string;
-    prompt: string;
-    gates: Array<{ name: string; command: string }>;
-    maxRepairRounds: number;
-    enableAutoReview: boolean;
-    maxReviewRounds: number;
-    reviewRoleId?: string;
-    skills?: string[];
-    reasoningEffort?: ReasoningEffort;
-    loopResult?: AutonomousLoopResult;
-  }): void {
-    const { pipelineId, initialAgentId, loopResult } = params;
-    const background = this.runAutonomousLoopBackground(params).catch(
-      (err: unknown) => {
-        const message = err instanceof Error ? err.message : String(err);
-        try {
-          if (loopResult) {
-            loopResult.reviewPassed = false;
-            loopResult.reviewVerdictSummary = `自治闭环内部异常: ${message}`;
-          }
-          const latest = this.store.getPipeline(pipelineId);
-          if (latest && latest.status === 'active') {
-            latest.status = 'failed';
-            latest.updatedAt = new Date().toISOString();
-            this.store.savePipeline(latest);
-            try {
-              this.persistPipelineSummary(latest.id, message);
-            } catch {
-              // 收口总结落盘失败不影响异常记录
-            }
-          }
-          this.emitEvent(pipelineId, initialAgentId, {
-            kind: 'error',
-            title: '自治闭环内部异常：需要人工/主 AI 介入',
-            text: message,
-          });
-        } catch {
-          // 兜底日志失败也不再抛出，避免未捕获异常
-        }
-      },
-    );
-    if (loopResult) {
-      this.autonomousLoopCompletions.set(loopResult, background);
-    }
   }
 
   /* ------------------ 双模式无干扰 · 内部主 Agent（Boss Agent） ------------------ */
@@ -4887,332 +3816,10 @@ export class OrchestratorService {
     }
   }
 
-  private async runAutonomousLoopBackground(params: {
-    pipelineId: string;
-    initialAgentId: string;
-    prompt: string;
-    gates: Array<{ name: string; command: string }>;
-    maxRepairRounds: number;
-    enableAutoReview: boolean;
-    maxReviewRounds: number;
-    reviewRoleId?: string;
-    skills?: string[];
-    reasoningEffort?: ReasoningEffort;
-    loopResult?: AutonomousLoopResult;
-  }): Promise<void> {
-    const {
-      pipelineId,
-      prompt,
-      gates,
-      maxRepairRounds,
-      enableAutoReview,
-      maxReviewRounds,
-      reviewRoleId,
-      skills,
-      reasoningEffort,
-      loopResult,
-    } = params;
-
-    const gateLabel = describeGatesForLog(gates);
-    let currentAgentId = params.initialAgentId;
-    let repairRound = 0;
-    let reviewRound = 0;
-
-    const updateResult = (patch: Partial<AutonomousLoopResult>): void => {
-      if (loopResult) Object.assign(loopResult, patch);
-    };
-
-    while (true) {
-      const status = await this.waitForAgentTerminal(currentAgentId);
-
-      // v1.0.0：若当前节点失败后自动派生了独立的续跑/重试后继节点，沿新节点继续等待闭环
-      if (status === 'failed') {
-        const autoChild = findLatestAutoRetryChild(
-          this.store.listAgents(pipelineId),
-          currentAgentId,
-        );
-        if (autoChild) {
-          currentAgentId = autoChild.id;
-          continue;
-        }
-      }
-
-      if (status === 'paused' || status === 'aborted') {
-        this.emitEvent(pipelineId, currentAgentId, {
-          kind: 'status_changed',
-          title: '自治闭环已优雅退出',
-          text: `检测到人工${status === 'paused' ? '暂停' : '中止'}，不再自动推进。`,
-        });
-        return;
-      }
-
-      let failureTail = '';
-      let lastFailedGateNodeIds: string[] = [];
-
-      if (status === 'completed') {
-        const gateOutcome = await this.runAutonomousGates(
-          pipelineId,
-          gates,
-          currentAgentId,
-        );
-        if (gateOutcome.passed) {
-          // 门禁全部通过（或未配置门禁且实现成功）：未开启自动审核则直接绿灯收口
-          if (!enableAutoReview || maxReviewRounds <= 0) {
-            this.setPipelineStatus(pipelineId, 'completed');
-            this.emitEvent(pipelineId, currentAgentId, {
-              kind: 'status_changed',
-              title: '✅ 自治闭环绿灯收口',
-              text: `${gateOutcome.passedSummary}，流水线状态已置为 completed。`,
-            });
-            this.persistPipelineSummary(
-              pipelineId,
-              `${gateOutcome.passedSummary}，自治闭环绿灯收口`,
-            );
-            return;
-          }
-
-          // 解析审核角色（按当前档位 review 阶段角色，可显式 reviewRoleId 覆盖）
-          const cfg = this.getConfig();
-          const pipelineRecord = this.store.getPipeline(pipelineId);
-          const profile =
-            cfg.profiles.find((p) => p.id === pipelineRecord?.profileId) ??
-            cfg.profiles[0];
-          if (!profile) {
-            this.failAutonomousLoop(
-              pipelineId,
-              currentAgentId,
-              `未找到流水线档位配置: ${pipelineRecord?.profileId ?? 'unknown'}`,
-              gateOutcome.passedSummary,
-            );
-            return;
-          }
-          const resolvedReview = resolveRoleForPhase({
-            profile,
-            roles: cfg.roles,
-            phase: 'review',
-            consecutiveFailures: 0,
-            overrideRoleId: reviewRoleId,
-            hostKind: pipelineRecord?.hostKind,
-          });
-          const reviewAdapter = this.adapters.get(
-            resolvedReview.role.modelConfig.adapter,
-          );
-
-          // 审核角色为 host-delegated（如 ratio-60/80 的 worker-host-pro）：不死等，交还宿主主 AI 审阅
-          if (reviewAdapter?.executionMode === 'host-delegated') {
-            updateResult({
-              waitingHostReview: true,
-              reviewPassed: false,
-              reviewVerdictSummary: `审核角色 ${resolvedReview.role.id} 属于 host-delegated，已移交主 AI/宿主审阅`,
-            });
-            this.emitEvent(pipelineId, currentAgentId, {
-              kind: 'status_changed',
-              title: '⏸ 自动审核已移交主 AI/宿主审阅',
-              text:
-                `审核角色 ${resolvedReview.role.label} (${resolvedReview.role.modelConfig.model}) 为 host-delegated，` +
-                `不阻塞等待本地审核；流水线已暂停等待主 AI/宿主审阅（waitingHostReview=true, reviewPassed=false）。`,
-              data: {
-                waitingHostReview: true,
-                reviewPassed: false,
-                reviewRoleId: resolvedReview.role.id,
-                reviewRound,
-                maxReviewRounds,
-              },
-            });
-            this.setPipelineStatus(pipelineId, 'paused');
-            this.persistPipelineSummary(
-              pipelineId,
-              `自动审核角色 ${resolvedReview.role.id} 属于 host-delegated，已移交主 AI/宿主审阅`,
-            );
-            return;
-          }
-
-          reviewRound += 1;
-          updateResult({ reviewRoundsUsed: reviewRound });
-          const latestImpl = this.store.getAgent(currentAgentId);
-          const reviewPrompt = buildReviewPrompt({
-            reviewRound,
-            maxReviewRounds,
-            originalPrompt: prompt,
-            gateSummary: gateOutcome.passedSummary,
-            implementationSummary: latestImpl?.summary?.trim() || '(无摘要)',
-          });
-          this.emitEvent(pipelineId, currentAgentId, {
-            kind: 'status_changed',
-            title: `启动第 ${reviewRound}/${maxReviewRounds} 轮自动只读审核`,
-            text: `审核角色：${resolvedReview.role.label} (${resolvedReview.role.modelConfig.model})`,
-          });
-          const reviewParentId =
-            gateOutcome.passedGateNodeIds.length > 0
-              ? gateOutcome.passedGateNodeIds[
-                  gateOutcome.passedGateNodeIds.length - 1
-                ]
-              : currentAgentId;
-          const reviewSpawn = await this.spawnAgent({
-            pipelineId,
-            phase: 'review',
-            prompt: reviewPrompt,
-            roleId: reviewRoleId,
-            skills,
-            reasoningEffort,
-            // 审核旁路不写入 pipeline.agentIds，保持主实现链锚点与既有任务轮次统计向后兼容
-            recordInPipelineAgentIds: false,
-            parentNodeIds: [reviewParentId],
-            edgeKind: 'review',
-            edgeLabel: '提交独立审核',
-          });
-          const reviewAgentId = reviewSpawn.agent.id;
-          if (loopResult) {
-            loopResult.reviewAgentIds = loopResult.reviewAgentIds ?? [];
-            loopResult.reviewAgentIds.push(reviewAgentId);
-          }
-          const reviewStatus = await this.waitForAgentTerminal(reviewAgentId);
-
-          if (reviewStatus === 'paused' || reviewStatus === 'aborted') {
-            this.emitEvent(pipelineId, reviewAgentId, {
-              kind: 'status_changed',
-              title: '自治闭环已优雅退出',
-              text: `检测到人工${reviewStatus === 'paused' ? '暂停' : '中止'}审核子 Agent，不再自动推进。`,
-            });
-            return;
-          }
-
-          const reviewAgent = this.store.getAgent(reviewAgentId);
-          const reviewText =
-            reviewStatus === 'completed'
-              ? (reviewAgent?.summary ?? '')
-              : (reviewAgent?.error ?? reviewAgent?.summary ?? '');
-          const verdict = parseReviewVerdict(reviewText);
-          const reviewPassed = verdict.passed && reviewStatus === 'completed';
-          updateResult({
-            reviewPassed,
-            reviewVerdictSummary: verdict.reason,
-          });
-
-          if (reviewPassed) {
-            this.setPipelineStatus(pipelineId, 'completed');
-            this.emitEvent(pipelineId, currentAgentId, {
-              kind: 'status_changed',
-              title: '✅ 自治闭环绿灯收口',
-              text:
-                `自动审核第 ${reviewRound}/${maxReviewRounds} 轮通过（${verdict.reason}）；` +
-                `${gateOutcome.passedSummary}，流水线状态已置为 completed。`,
-            });
-            this.persistPipelineSummary(
-              pipelineId,
-              `自动审核第 ${reviewRound} 轮通过，${gateOutcome.passedSummary}，自治闭环绿灯收口`,
-            );
-            return;
-          }
-
-          const blocking =
-            verdict.blockingFindings.trim() ||
-            reviewAgent?.error ||
-            reviewText.trim() ||
-            `审核子 Agent ${reviewAgentId} 终止状态=${reviewStatus}`;
-
-          // 审核打回修复边界：修复轮数已耗尽（含 maxRepairRounds=0）时绝不越界派发 repair
-          if (repairRound >= maxRepairRounds) {
-            this.failAutonomousLoop(
-              pipelineId,
-              reviewAgentId,
-              `自动审核在第 ${reviewRound}/${maxReviewRounds} 轮未通过（${verdict.reason}），且已达最大修复轮数 ${maxRepairRounds}，不再派发 repair，需人工/主 AI 拍板。`,
-              blocking,
-            );
-            return;
-          }
-
-          if (reviewRound >= maxReviewRounds) {
-            this.failAutonomousLoop(
-              pipelineId,
-              reviewAgentId,
-              `自动审核在第 ${reviewRound}/${maxReviewRounds} 轮仍未通过（${verdict.reason}），已达最大审核轮数，需人工/主 AI 拍板。`,
-              blocking,
-            );
-            return;
-          }
-
-          // 审核打回：把 P0/P1 阻塞项回喂给 phase:'repair' 执行者修复，随后重跑全部门禁并进入下一轮审核
-          repairRound += 1;
-          const reviewRepairPrompt = buildReviewRepairPrompt({
-            repairRound,
-            maxRepairRounds,
-            reviewRound,
-            maxReviewRounds,
-            blockingFindings: blocking,
-            originalPrompt: prompt,
-          });
-          const reviewRepair = await this.spawnAgent({
-            pipelineId,
-            phase: 'repair',
-            prompt: reviewRepairPrompt,
-            skills,
-            reasoningEffort,
-            consecutiveFailures: reviewRound,
-            parentNodeIds: [reviewAgentId],
-            edgeKind: 'review_reject',
-            edgeLabel: '审核打回 → 修复',
-          });
-          currentAgentId = reviewRepair.agent.id;
-          continue;
-        }
-
-        failureTail = gateOutcome.failureTail || `门禁 [${gateLabel}] 未通过`;
-        lastFailedGateNodeIds = gateOutcome.failedGateNodeIds;
-      } else {
-        // 子 Agent 执行失败：若仍有修复轮次则继续 repair，否则失败收口
-        const failedAgent = this.store.getAgent(currentAgentId);
-        failureTail =
-          failedAgent?.error ??
-          failedAgent?.summary ??
-          `子 Agent ${currentAgentId} 终止状态=${status}`;
-      }
-
-      if (repairRound >= maxRepairRounds) {
-        this.failAutonomousLoop(
-          pipelineId,
-          currentAgentId,
-          status === 'completed'
-            ? `门禁 [${gateLabel}] 仍失败，已达到最大修复轮数 ${maxRepairRounds}。`
-            : `子 Agent 执行失败，已达到最大修复轮数 ${maxRepairRounds}。`,
-          failureTail,
-        );
-        return;
-      }
-
-      repairRound += 1;
-      const repairPrompt = buildRepairPrompt({
-        repairRound,
-        maxRepairRounds,
-        gateName: gateLabel,
-        gateCommand: describeGateCommands(gates),
-        failureTail,
-        originalPrompt: prompt,
-      });
-      const repairParentId =
-        status === 'completed' && lastFailedGateNodeIds.length > 0
-          ? lastFailedGateNodeIds[lastFailedGateNodeIds.length - 1]
-          : currentAgentId;
-      const repair = await this.spawnAgent({
-        pipelineId,
-        phase: 'repair',
-        prompt: repairPrompt,
-        skills,
-        reasoningEffort,
-        consecutiveFailures: repairRound,
-        parentNodeIds: [repairParentId],
-        edgeKind: status === 'completed' ? 'gate_fail' : 'repair',
-        edgeLabel:
-          status === 'completed' ? '门禁失败 → 修复' : '执行失败 → 修复',
-      });
-      currentAgentId = repair.agent.id;
-    }
-  }
-
   /** 等待指定子 Agent 进入终态（completed / failed / paused / aborted） */
   private waitForAgentTerminal(agentId: string): Promise<AgentRunStatus> {
     const current = this.store.getAgent(agentId);
-    if (current && this.isTerminalAgentStatus(current.status)) {
+    if (current && isTerminalAgentStatus(current.status)) {
       return Promise.resolve(current.status);
     }
 
@@ -5226,7 +3833,7 @@ export class OrchestratorService {
       };
       const check = () => {
         const agent = this.store.getAgent(agentId);
-        if (agent && this.isTerminalAgentStatus(agent.status)) {
+        if (agent && isTerminalAgentStatus(agent.status)) {
           finish(agent.status);
         }
       };
@@ -5239,799 +3846,27 @@ export class OrchestratorService {
     });
   }
 
-  /**
-   * v1.2.0：审核类子 Agent 结束时自动落盘审核结论（agent.reviewVerdict）：
-   * - phase === 'review' 或 archetype === 'reviewer'；
-   * - 状态 completed 或已输出非空 summary（即使 exit=1 / failed 也按明确结论落盘）；
-   * - 仅明确 VERDICT 或明确 P0/P1 缺陷才落盘，与进程状态严格分离。
-   */
-  private persistReviewVerdictIfApplicable(agent: AgentRunRecord): void {
-    if (!(agent.phase === 'review' || agent.archetype === 'reviewer')) return;
-    if (agent.status !== 'completed' && agent.status !== 'failed') return;
-    const summary = typeof agent.summary === 'string' ? agent.summary.trim() : '';
-    if (!summary) return;
-    const verdict = resolveExplicitReviewVerdict(summary);
-    if (!verdict) return;
-    agent.reviewVerdict = verdict;
-    const reason = extractReviewReason(summary);
-    if (reason) agent.reviewReason = reason;
-  }
-
-  private isTerminalAgentStatus(status: AgentRunStatus): boolean {
-    return (
-      status === 'completed' ||
-      status === 'failed' ||
-      status === 'paused' ||
-      status === 'aborted'
-    );
-  }
-
-  private setPipelineStatus(
-    pipelineId: string,
-    status: PipelineRecord['status'],
-  ): PipelineRecord | undefined {
-    const pipeline = this.store.getPipeline(pipelineId);
-    if (!pipeline) return undefined;
-    pipeline.status = status;
-    pipeline.updatedAt = new Date().toISOString();
-    this.store.savePipeline(pipeline);
-    return pipeline;
-  }
-
-  private failAutonomousLoop(
-    pipelineId: string,
-    agentId: string,
-    reason: string,
-    failureTail: string,
-  ): void {
-    const pipeline = this.store.getPipeline(pipelineId);
-    const now = new Date().toISOString();
-    if (pipeline) {
-      const failedAgent = this.store.getAgent(agentId);
-      const diagnosis =
-        pipeline.pendingHostReport?.diagnosis ?? failedAgent?.failureDiagnosis;
-      pipeline.pendingHostReport = {
-        nodeId: agentId,
-        reason,
-        ...(diagnosis ? { diagnosis } : {}),
-        agentId,
-        ts: now,
-      };
-      pipeline.updatedAt = now;
-      if (failedAgent) {
-        failedAgent.reportedTo =
-          failedAgent.origin === 'internal_boss' ? 'internal_boss' : 'external_host';
-        failedAgent.updatedAt = now;
-        this.store.saveAgent(failedAgent);
-      }
-      this.store.savePipeline(pipeline);
-    }
-    this.setPipelineStatus(pipelineId, 'failed');
-    const tail = failureTail.trim().slice(-800);
-    this.emitEvent(pipelineId, agentId, {
-      kind: 'status_changed',
-      title: '❌ 自治闭环失败：需要人工/主 AI 介入',
-      text: tail ? `${reason}\n${tail}` : reason,
-    });
-    this.persistPipelineSummary(pipelineId, reason);
-  }
-
-  /** 依次执行自治闭环门禁并汇总结果（未配置门禁视为通过） */
-  private async runAutonomousGates(
-    pipelineId: string,
-    gates: Array<{ name: string; command: string }>,
-    parentAgentId?: string,
-  ): Promise<{
-    passed: boolean;
-    failureTail: string;
-    passedSummary: string;
-    passedGateNodeIds: string[];
-    failedGateNodeIds: string[];
-  }> {
-    if (gates.length === 0) {
-      return {
-        passed: true,
-        failureTail: '',
-        passedSummary: '未配置门禁且实现子 Agent 已成功完成',
-        passedGateNodeIds: [],
-        failedGateNodeIds: [],
-      };
-    }
-    const results: GateCheckResult[] = [];
-    for (const gate of gates) {
-      const result = await this.runGate({
-        pipelineId,
-        name: gate.name,
-        command: gate.command,
-        ...(parentAgentId
-          ? { parentNodeIds: [parentAgentId], targetAgentIds: [parentAgentId] }
-          : {}),
-      });
-      results.push(result);
-    }
-    return summarizeAutonomousGateResults(results);
-  }
-
-  /**
-   * v2.2.2：判断重试/续跑时是否应放弃旧 sessionId、新开干净子 Agent：
-   * - 本轮失败节点本身就是通过 --resume 续跑却依然失败 → 不再死磕旧会话；
-   * - 根因属于不适合复用旧会话的类别（参数错误/命令未找到/被终止/会话锁）→ 新开干净实例。
-   */
-  private shouldAbandonSessionForRetry(
-    agent: AgentRunRecord,
-    diagnosis: FailureDiagnosis,
-  ): boolean {
-    if (agent.edgeKind === 'resume') return true;
-    const unsafe = new Set<string>([
-      'cli_args',
-      'invalid_args',
-      'command_not_found',
-      'killed',
-      'lock_conflict',
-      'session_lock',
-    ]);
-    return unsafe.has(String(diagnosis.category));
-  }
-
-  /** 查找某节点失败后自动派生的最新续跑/重试子节点 */
-  private findLatestAutoRetryChild(
-    pipelineId: string,
-    parentId: string,
-  ): AgentRunRecord | undefined {
-    const children = this.store
-      .listAgents(pipelineId)
-      .filter(
-        (candidate) =>
-          candidate.origin === 'auto_retry' &&
-          (candidate.parentNodeIds ?? []).includes(parentId),
-      )
-      .sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
-    return children[children.length - 1];
-  }
-
-  /**
-   * 解析节点所属任务链的真实源头（internal_boss / external_host）：
-   * 沿 rootAgentId 与 parentNodeIds（visited 防环）向上回溯同链节点；
-   * 链上任一节点为 internal_boss 即归属内部主 Agent，明确 external_host 则归属外部主 AI，
-   * 均无法判定时回退流水线级 origin。
-   */
-  private resolveChainOrigin(
-    pipeline: PipelineRecord,
-    agent: AgentRunRecord,
-  ): 'internal_boss' | 'external_host' {
-    const agents = this.store.listAgents(pipeline.id);
-    const byId = new Map<string, AgentRunRecord>();
-    for (const item of agents) byId.set(item.id, item);
-    byId.set(agent.id, agent);
-
-    const visited = new Set<string>();
-    const queue: AgentRunRecord[] = [agent];
-    let sawExternalHost = false;
-    while (queue.length > 0) {
-      const cursor = queue.shift() as AgentRunRecord;
-      if (visited.has(cursor.id)) continue;
-      visited.add(cursor.id);
-      if (cursor.origin === 'internal_boss') return 'internal_boss';
-      if (cursor.origin === 'external_host') sawExternalHost = true;
-      const nextIds: string[] = [];
-      if (cursor.rootAgentId) nextIds.push(cursor.rootAgentId);
-      if (Array.isArray(cursor.parentNodeIds)) nextIds.push(...cursor.parentNodeIds);
-      for (const nextId of nextIds) {
-        if (visited.has(nextId)) continue;
-        const next = byId.get(nextId);
-        if (next) queue.push(next);
-      }
-    }
-    if (sawExternalHost) return 'external_host';
-    return pipeline.origin === 'internal_boss' ? 'internal_boss' : 'external_host';
-  }
-
-  /**
-   * 将失败节点结构化汇报给主 AI / 内部主 Agent，并写入 pipeline.pendingHostReport。
-   * 绝不擅自切换更强模型乱烧钱，只负责把真实根因和阶段进展清晰上报决策。
-   */
-  private reportAgentToHost(
-    agent: AgentRunRecord,
-    pipeline: PipelineRecord,
-    diagnosis?: FailureDiagnosis,
-    reason?: string,
-    targetOverride?: 'internal_boss' | 'external_host',
-  ): { reportedTo: 'internal_boss' | 'external_host'; reason: string } {
-    const reportedTo =
-      targetOverride ?? this.resolveChainOrigin(pipeline, agent);
-    const reasonText =
-      reason?.trim() ||
-      (diagnosis
-        ? `${diagnosis.title}（${diagnosis.category}）`
-        : '子 Agent 失败，需要主 AI 决策处理');
-    const now = new Date().toISOString();
-    agent.reportedTo = reportedTo;
-    if (diagnosis) agent.failureDiagnosis = diagnosis;
-    agent.updatedAt = now;
-    pipeline.pendingHostReport = {
-      nodeId: agent.id,
-      reason: reasonText,
-      ...(diagnosis ? { diagnosis } : {}),
-      agentId: agent.id,
-      ts: now,
-    };
-    pipeline.updatedAt = now;
-    this.store.saveAgent(agent);
-    this.store.savePipeline(pipeline);
-    this.emitEvent(pipeline.id, agent.id, {
-      kind: 'status_changed',
-      title:
-        reportedTo === 'internal_boss'
-          ? '🟥 已汇报内部主 Agent 决策处理'
-          : '🟥 已汇报外部主 AI 决策处理',
-      text: [reasonText, diagnosis ? formatFailureDiagnosis(diagnosis) : '']
-        .filter(Boolean)
-        .join('\n'),
-      data: {
-        reportedTo,
-        ...(diagnosis
-          ? {
-              category: diagnosis.category,
-              recoverable: diagnosis.recoverable,
-              suggestedAction: diagnosis.suggestedAction,
-              hitStepLimit: diagnosis.hitStepLimit === true,
-            }
-          : {}),
-      },
-    });
-    return { reportedTo, reason: reasonText };
-  }
-
-  /**
-   * 节点级自动容错引擎（1A 自动续跑/重试 + 2 汇报主 AI）：
-   * - step_limit 且有外部会话 ID：保持旧节点终态，自动派生独立 --resume 续跑节点；
-   * - lock_conflict / timeout / rate_limit：短退避后派生独立重试节点；
-   * - 不可自愈或重试耗尽：不擅自切强模型，写入 pendingHostReport 汇报主 AI 决策。
-   */
-  private async maybeAutoContinueOrReport(
-    agent: AgentRunRecord,
-  ): Promise<void> {
-    if (agent.status !== 'failed') return;
-    const diagnosis = agent.failureDiagnosis;
-    if (!diagnosis) return;
-    const pipeline = this.store.getPipeline(agent.pipelineId);
-    if (!pipeline) return;
-    if (
-      pipeline.status === 'completed' ||
-      pipeline.status === 'paused' ||
-      pipeline.status === 'archived'
-    ) {
-      // 人工收口或暂停场景：保持现状，不自动派生新节点
-      return;
-    }
-    const retryPolicy = resolveRetryPolicy(this.getConfig().retryPolicy);
-    const currentAttempt = agent.attempt ?? 1;
-    const maxAttempts = Math.max(
-      currentAttempt,
-      agent.maxAttempts ?? 1 + retryPolicy.maxAutoRetries,
-    );
-    const nextAttempt = currentAttempt + 1;
-    const rootAgentId = agent.rootAgentId ?? agent.id;
-    const canAutoRetry =
-      diagnosis.recoverable &&
-      currentAttempt < maxAttempts &&
-      pipeline.status === 'active';
-
-    if (canAutoRetry) {
-      const preferFreshSession = this.shouldAbandonSessionForRetry(agent, diagnosis);
-      if (
-        diagnosis.category === 'step_limit' &&
-        !preferFreshSession &&
-        retryPolicy.autoResumeOnStepLimit &&
-        agent.sessionId
-      ) {
-        // 进入续跑前二次检查最新流水线状态，防止用户暂停/收口后仍被误拉起
-        const latestPipeline = this.store.getPipeline(agent.pipelineId);
-        if (latestPipeline?.status !== 'active') return;
-        try {
-          await this.spawnAgent({
-            pipelineId: agent.pipelineId,
-            phase: agent.phase,
-            roleId: agent.roleId,
-            prompt:
-              '上一轮达到工具步数上限但已保存上下文，请基于当前工作区和已有进度继续完成剩余任务并汇总结果，不要重复已完成步骤。',
-            skills: agent.injectedSkills.length > 0 ? agent.injectedSkills : undefined,
-            reasoningEffort: agent.reasoningEffort,
-            parentNodeIds: [agent.id],
-            parentAgentId: agent.id,
-            edgeKind: 'resume',
-            edgeLabel: `步数上限 · 自动续跑 (${nextAttempt}/${maxAttempts})`,
-            attempt: nextAttempt,
-            maxAttempts,
-            rootAgentId,
-            origin: 'auto_retry',
-            resumeSessionId: agent.sessionId,
-          });
-          return;
-        } catch (err: unknown) {
-          const message = err instanceof Error ? err.message : String(err);
-          this.emitEvent(pipeline.id, agent.id, {
-            kind: 'error',
-            title: '自动续跑节点派发失败，转为汇报主 AI',
-            text: message,
-          });
-        }
-      } else if (
-        diagnosis.category === 'step_limit' &&
-        preferFreshSession &&
-        retryPolicy.autoResumeOnStepLimit
-      ) {
-        // v2.2.2：续跑后再次失败（或旧会话已不适合复用）→ 放弃旧 sessionId，新开干净子 Agent
-        const latestPipeline = this.store.getPipeline(agent.pipelineId);
-        if (latestPipeline?.status !== 'active') return;
-        const latestAgent = this.store.getAgent(agent.id);
-        if (latestAgent?.status !== 'failed') return;
-        try {
-          this.emitEvent(agent.pipelineId, agent.id, {
-            kind: 'status_changed',
-            title: '新开干净实例重试（已放弃旧会话）',
-            text: `上一轮通过 --resume 续跑后仍失败（${diagnosis.title}），已清空旧 sessionId，新开全新子 Agent 继续任务（第 ${nextAttempt}/${maxAttempts} 轮）。`,
-            data: {
-              previousSessionId: agent.sessionId ?? null,
-              freshSession: true,
-            },
-          });
-          await this.spawnAgent({
-            pipelineId: agent.pipelineId,
-            phase: agent.phase,
-            roleId: agent.roleId,
-            prompt: agent.userPrompt,
-            skills: agent.injectedSkills.length > 0 ? agent.injectedSkills : undefined,
-            mcpHints: agent.injectedMcpHints.length > 0 ? agent.injectedMcpHints : undefined,
-            reasoningEffort: agent.reasoningEffort,
-            parentNodeIds: [agent.id],
-            parentAgentId: agent.id,
-            edgeKind: 'retry',
-            edgeLabel: `${diagnosis.title} · 新开干净实例重试 (${nextAttempt}/${maxAttempts})`,
-            attempt: nextAttempt,
-            maxAttempts,
-            rootAgentId,
-            origin: 'auto_retry',
-            freshSession: true,
-          });
-          return;
-        } catch (err: unknown) {
-          const message = err instanceof Error ? err.message : String(err);
-          this.emitEvent(pipeline.id, agent.id, {
-            kind: 'error',
-            title: '新开干净实例重试派发失败，转为汇报主 AI',
-            text: message,
-          });
-        }
-      } else if (
-        diagnosis.category === 'lock_conflict' ||
-        diagnosis.category === 'timeout' ||
-        diagnosis.category === 'rate_limit' ||
-        diagnosis.category === 'network' ||
-        diagnosis.category === 'killed' ||
-        diagnosis.category === 'cli_args' ||
-        diagnosis.category === 'invalid_args' ||
-        diagnosis.category === 'command_not_found'
-      ) {
-        if (this.autoRetryBackoffMs > 0) {
-          const stillActive = await new Promise<boolean>((resolve) => {
-            setTimeout(() => {
-              // 重试 timer 回调内二次检查最新流水线状态，用户已暂停/收口则不再自动拉起
-              resolve(
-                this.store.getPipeline(agent.pipelineId)?.status === 'active',
-              );
-            }, this.autoRetryBackoffMs);
-          });
-          if (!stillActive) return;
-        } else if (this.store.getPipeline(agent.pipelineId)?.status !== 'active') {
-          return;
-        }
-        // 派发前再次确认运行态与节点状态未被人工变更
-        const latestAgent = this.store.getAgent(agent.id);
-        if (latestAgent?.status !== 'failed') return;
-        // 仅瞬时网络/限流中断且旧会话可复用时走 --resume，其余新开干净实例
-        const transientResume =
-          !preferFreshSession &&
-          (diagnosis.category === 'rate_limit' || diagnosis.category === 'network') &&
-          Boolean(agent.sessionId);
-        const resumedFailedAgain = agent.edgeKind === 'resume';
-        if (resumedFailedAgain) {
-          this.emitEvent(agent.pipelineId, agent.id, {
-            kind: 'status_changed',
-            title: '新开干净实例重试（已放弃旧会话）',
-            text: `上一轮通过 --resume 续跑后仍失败（${diagnosis.title}），已清空旧 sessionId，新开全新子 Agent 继续任务（第 ${nextAttempt}/${maxAttempts} 轮）。`,
-            data: {
-              previousSessionId: agent.sessionId ?? null,
-              freshSession: true,
-            },
-          });
-        }
-        try {
-          await this.spawnAgent({
-            pipelineId: agent.pipelineId,
-            phase: agent.phase,
-            roleId: agent.roleId,
-            prompt: agent.userPrompt,
-            skills: agent.injectedSkills.length > 0 ? agent.injectedSkills : undefined,
-            reasoningEffort: agent.reasoningEffort,
-            parentNodeIds: [agent.id],
-            parentAgentId: agent.id,
-            edgeKind: transientResume ? 'resume' : 'retry',
-            edgeLabel: resumedFailedAgain
-              ? `${diagnosis.title} · 新开干净实例重试 (${nextAttempt}/${maxAttempts})`
-              : `${diagnosis.title} · 自动重试 (${nextAttempt}/${maxAttempts})`,
-            attempt: nextAttempt,
-            maxAttempts,
-            rootAgentId,
-            origin: 'auto_retry',
-            ...(transientResume
-              ? { resumeSessionId: agent.sessionId }
-              : { freshSession: true }),
-          });
-          return;
-        } catch (err: unknown) {
-          const message = err instanceof Error ? err.message : String(err);
-          this.emitEvent(pipeline.id, agent.id, {
-            kind: 'error',
-            title: '自动重试节点派发失败，转为汇报主 AI',
-            text: message,
-          });
-        }
-      }
-    }
-
-    // 不可自愈 / 重试耗尽 / 未启用自动续跑：明确汇报主 AI 决策处理（绝不擅自切强模型）
-    const exhausted =
-      diagnosis.recoverable && currentAttempt >= maxAttempts;
-    const reason = `${diagnosis.title}（${diagnosis.category}）${
-      exhausted
-        ? `· 自动重试已耗尽（${currentAttempt}/${maxAttempts}）`
-        : '· 不可自愈或未启用自动续跑'
-    }，已汇报主 AI 决策处理`;
-    const latestAgent = this.store.getAgent(agent.id) ?? agent;
-    const latestPipeline = this.store.getPipeline(agent.pipelineId) ?? pipeline;
-    this.reportAgentToHost(
-      latestAgent,
-      latestPipeline,
-      diagnosis,
-      reason,
-    );
-  }
-
   private launchAdapterTurn(
     agent: AgentRunRecord,
     role: RoleSpec,
     prompt: string,
     resumeSessionId: string | undefined,
   ): void {
-    const adapter = this.adapters.get(agent.adapter);
-    if (!adapter) return;
-
-    const turnStartMs = Date.now();
-    let firstEventRecorded = false;
-
-    const turnHostConversationId = this.tracer.enabled
-      ? this.traceHostConversationId(agent.pipelineId)
-      : undefined;
-    const turnSpan = this.tracer.enabled
-      ? this.tracer.startSpan({
-          traceId: this.traceIdFor(agent.pipelineId),
-          kind: 'agent_turn',
-          name: `${agent.roleLabel} · ${agent.model}`,
-          pipelineId: agent.pipelineId,
-          ...(turnHostConversationId ? { hostConversationId: turnHostConversationId } : {}),
-          agentId: agent.id,
-          adapter: agent.adapter,
-          model: agent.model,
-          costTier: agent.costTier,
-          attributes: {
-            phase: agent.phase,
-            resumed: Boolean(resumeSessionId),
-          },
-        })
-      : undefined;
-
-    // 多轮 --resume 累加基线：本轮上报值视为轮内增量上界，写入 base + turn 避免重复或低估
-    const baseline = this.requireAgent(agent.id);
-    const baseIn = baseline.metrics.inputTokens;
-    const baseOut = baseline.metrics.outputTokens;
-    const baseSteps = baseline.metrics.steps;
-    const baseCached = baseline.metrics.cachedTokens ?? 0;
-    const baseCost = baseline.metrics.costUsd ?? 0;
-    let turnIn = 0;
-    let turnOut = 0;
-    let turnSteps = 0;
-    let turnCached = 0;
-    let turnCost = 0;
-
-    const handle = adapter.run(
-      {
-        pipelineId: agent.pipelineId,
-        agentId: agent.id,
-        cwd: agent.cwd,
-        prompt,
-        permissionMode: agent.permissionMode,
-        modelConfig: {
-          ...role.modelConfig,
-          model: agent.model,
-          reasoningEffort: agent.reasoningEffort,
-        },
-        resumeSessionId,
-      },
-      {
-        onEvent: (partial) => {
-          if (
-            !firstEventRecorded &&
-            (partial.kind === 'thinking' ||
-              partial.kind === 'tool_call' ||
-              partial.kind === 'assistant_msg')
-          ) {
-            firstEventRecorded = true;
-            const eventAgent = this.store.getAgent(agent.id);
-            if (eventAgent) {
-              eventAgent.metrics.firstEventMs = Math.max(
-                0,
-                Date.now() - turnStartMs,
-              );
-              eventAgent.updatedAt = new Date().toISOString();
-              this.store.saveAgent(eventAgent);
-            }
-          }
-          this.emitEvent(agent.pipelineId, agent.id, partial);
-        },
-        onSessionId: (sid) => {
-          const latest = this.requireAgent(agent.id);
-          latest.sessionId = sid;
-          latest.updatedAt = new Date().toISOString();
-          this.store.saveAgent(latest);
-        },
-        onModel: (model) => {
-          // v1.1.0：动态捕获真实模型原名并持久化（绝不翻译或截断）
-          const captured =
-            typeof model === 'string' ? model.trim() : '';
-          if (!captured) return;
-          const latest = this.requireAgent(agent.id);
-          if (latest.actualModel === captured) return;
-          latest.actualModel = captured;
-          latest.updatedAt = new Date().toISOString();
-          this.store.saveAgent(latest);
-          this.emitEvent(agent.pipelineId, agent.id, {
-            kind: 'status_changed',
-            title: `捕获真实模型：${captured}`,
-            data: { actualModel: captured },
-          });
-        },
-        onMetrics: (partial) => {
-          const latest = this.requireAgent(agent.id);
-          if (partial.inputTokens !== undefined) {
-            turnIn = Math.max(turnIn, partial.inputTokens);
-            latest.metrics.inputTokens = baseIn + turnIn;
-          }
-          if (partial.outputTokens !== undefined) {
-            turnOut = Math.max(turnOut, partial.outputTokens);
-            latest.metrics.outputTokens = baseOut + turnOut;
-          }
-          if (partial.cachedTokens !== undefined) {
-            turnCached = Math.max(turnCached, partial.cachedTokens);
-            latest.metrics.cachedTokens = baseCached + turnCached;
-          }
-          if (partial.costUsd !== undefined) {
-            turnCost = Math.max(turnCost, partial.costUsd);
-            latest.metrics.costUsd = baseCost + turnCost;
-          }
-          if (partial.steps !== undefined) {
-            turnSteps = Math.max(turnSteps, partial.steps);
-            latest.metrics.steps = baseSteps + turnSteps;
-          }
-          if (latest.metrics.inputTokens > 0) {
-            latest.metrics.cacheHitRate = Number(
-              (
-                (latest.metrics.cachedTokens ?? 0) / latest.metrics.inputTokens
-              ).toFixed(4),
-            );
-          }
-          latest.updatedAt = new Date().toISOString();
-          this.store.saveAgent(latest);
-          this.broadcastChange(agent.pipelineId);
-        },
-      },
+    launchAgentTurn(
+      this.agentExecutorContext(),
+      agent,
+      role,
+      prompt,
+      resumeSessionId,
     );
-
-    if (adapter.executionMode === 'local') {
-      this.activeHandles.set(agent.id, handle);
-    }
-
-    handle.promise
-      .then(async (res) => {
-        this.activeHandles.delete(agent.id);
-        const latest = this.requireAgent(agent.id);
-        if (res.sessionId) latest.sessionId = res.sessionId;
-        if (res.summary) latest.summary = res.summary;
-        if (res.error) latest.error = res.error;
-        latest.exitCode = res.exitCode;
-        latest.updatedAt = new Date().toISOString();
-        latest.metrics.durationMs = Math.max(0, Date.now() - turnStartMs);
-        latest.schemaVersion = latest.schemaVersion ?? TELEMETRY_SCHEMA_VERSION;
-
-        if (res.waitingHost) {
-          latest.status = 'waiting_host';
-          this.store.saveAgent(latest);
-          this.broadcastChange(latest.pipelineId);
-          this.tracer.finishSpan(turnSpan, {
-            status: 'ok',
-            attributes: { waitingHost: true, exitCode: res.exitCode },
-          });
-          return;
-        }
-
-        const wasInterrupt = this.interruptPending.delete(agent.id);
-        const explicitlyStopped =
-          latest.status === 'paused' || latest.status === 'aborted';
-        const pendingMessages = this.store
-          .listInbox(latest.pipelineId, latest.id)
-          .filter((m) => m.status === 'queued');
-
-        if (
-          !explicitlyStopped &&
-          pendingMessages.length > 0 &&
-          (wasInterrupt || latest.status !== 'aborted')
-        ) {
-          latest.status = 'running';
-          this.store.saveAgent(latest);
-          this.tracer.finishSpan(turnSpan, {
-            status: res.exitCode === 0 ? 'ok' : 'error',
-            attributes: { exitCode: res.exitCode, continued: true },
-          });
-          this.drainInboxAndResume(latest.id);
-          return;
-        }
-
-        if (!explicitlyStopped) {
-          latest.status = res.exitCode === 0 ? 'completed' : 'failed';
-          latest.finishedAt = latest.updatedAt;
-        }
-        // 修复纯评审（steps=0）Bug：正常退出且已有总结文本或输出 Token 时至少记 1 步
-        if (
-          res.exitCode === 0 &&
-          ((typeof latest.summary === 'string' &&
-            latest.summary.trim().length > 0) ||
-            latest.metrics.outputTokens > 0)
-        ) {
-          latest.metrics.steps = Math.max(1, latest.metrics.steps);
-        }
-        if (latest.metrics.inputTokens > 0) {
-          latest.metrics.cacheHitRate = Number(
-            (
-              (latest.metrics.cachedTokens ?? 0) / latest.metrics.inputTokens
-            ).toFixed(4),
-          );
-        }
-        if (latest.status === 'failed' || latest.status === 'aborted') {
-          if (latest.status === 'failed') {
-            // v1.0.0：结构化失败诊断（绝不把模型正常阶段汇报正文塞成 error）
-            const diagnosis =
-              res.failureDiagnosis ??
-              diagnoseAgentFailure({
-                exitCode: res.exitCode,
-                exitSignal: res.exitSignal,
-                errorText: latest.error ?? res.error ?? '',
-                summaryText: latest.summary,
-                steps: latest.metrics.steps,
-                hasSessionId: Boolean(latest.sessionId),
-              });
-            latest.failureDiagnosis = diagnosis;
-            latest.error = `${diagnosis.title}：${diagnosis.detail}`;
-            latest.errorCategory = diagnosisToErrorCategory(
-              diagnosis.category,
-            );
-          } else {
-            latest.errorCategory = classifyErrorCategory(
-              latest.error ?? res.error,
-              res.exitCode,
-            );
-          }
-        }
-        this.persistReviewVerdictIfApplicable(latest);
-        this.store.saveAgent(latest);
-        if (latest.status === 'failed' && !explicitlyStopped) {
-          try {
-            // 节点级自动续跑/重试，重试耗尽或不可自愈时汇报主 AI（绝不擅自切强模型）
-            await this.maybeAutoContinueOrReport(latest);
-          } catch (err: unknown) {
-            const message = err instanceof Error ? err.message : String(err);
-            this.emitEvent(latest.pipelineId, latest.id, {
-              kind: 'error',
-              title: '节点自动续跑/汇报调度异常',
-              text: message,
-            });
-          }
-        }
-        this.emitEvent(latest.pipelineId, latest.id, {
-          kind: 'status_changed',
-          title: `阶段结束: ${latest.status} (exit=${res.exitCode})`,
-          text: res.error,
-        });
-        this.tracer.finishSpan(turnSpan, {
-          status: explicitlyStopped
-            ? 'aborted'
-            : res.exitCode === 0
-              ? 'ok'
-              : 'error',
-          attributes: {
-            exitCode: res.exitCode,
-            agentStatus: latest.status,
-            ...(res.error ? { error: res.error.slice(0, 200) } : {}),
-          },
-        });
-      })
-      .catch((err: unknown) => {
-        this.activeHandles.delete(agent.id);
-        this.interruptPending.delete(agent.id);
-        const message = err instanceof Error ? err.message : String(err);
-        this.tracer.finishSpan(turnSpan, {
-          status: 'error',
-          attributes: { error: message.slice(0, 200) },
-        });
-        const latest = this.store.getAgent(agent.id);
-        if (!latest) return;
-        latest.status = 'failed';
-        latest.error = `子 Agent 执行异常: ${message}`;
-        latest.updatedAt = new Date().toISOString();
-        latest.finishedAt = latest.updatedAt;
-        latest.metrics.durationMs = Math.max(0, Date.now() - turnStartMs);
-        latest.errorCategory = classifyErrorCategory(latest.error);
-        latest.schemaVersion = latest.schemaVersion ?? TELEMETRY_SCHEMA_VERSION;
-        this.store.saveAgent(latest);
-        this.emitEvent(latest.pipelineId, latest.id, {
-          kind: 'error',
-          title: '子 Agent 执行异常',
-          text: message,
-        });
-      });
   }
 
   private drainInboxAndResume(agentId: string, fallbackPrompt?: string): void {
-    const agent = this.requireAgent(agentId);
-    const cfg = this.getConfig();
-    const role =
-      cfg.roles.find((r) => r.id === agent.roleId) ?? cfg.roles[0];
-    const queued = this.store
-      .listInbox(agent.pipelineId, agent.id)
-      .filter((m) => m.status === 'queued');
-
-    const promptLines: string[] = [];
-    const now = new Date().toISOString();
-    for (const msg of queued) {
-      const label = msg.from === 'human' ? '真人补充指令（最高优先级）' : '主 Agent 指令';
-      promptLines.push(`[${label}] ${msg.content}`);
-      msg.status = 'delivered';
-      msg.deliveredAt = now;
-      this.store.updateInbox(agent.pipelineId, msg);
-    }
-
-    const combinedPrompt =
-      promptLines.length > 0
-        ? `收到新指令，请立即在当前上下文中采纳并继续执行：\n\n${promptLines.join('\n\n')}`
-        : (fallbackPrompt ?? '请继续执行。');
-
-    agent.status = 'running';
-    agent.updatedAt = now;
-    this.store.saveAgent(agent);
-
-    const adapter = this.adapters.get(agent.adapter);
-    const supportsResume = adapter?.capabilities.resume ?? false;
-    const resumeSessionId = supportsResume ? agent.sessionId : undefined;
-
-    this.emitEvent(agent.pipelineId, agent.id, {
-      kind: 'status_changed',
-      title: !supportsResume
-        ? '开启新一轮（适配器不支持无损续跑）'
-        : resumeSessionId
-          ? `无损续跑 (session=${resumeSessionId.slice(0, 18)})`
-          : '开启后续轮次',
-    });
-
-    this.launchAdapterTurn(agent, role, combinedPrompt, resumeSessionId);
+    drainInboxAndResumeWithContext(
+      this.agentExecutorContext(),
+      agentId,
+      fallbackPrompt,
+    );
   }
 
   private emitEvent(
@@ -6076,83 +3911,6 @@ export class OrchestratorService {
         `越权访问：流水线不属于当前会话（pipelineId=${pipeline.id}, conversationId=${conversationId}）`,
       );
     }
-  }
-
-  /**
-   * v2.0.0：按固定优先级挑选本机实际已安装且可用的外部 CLI 适配器：
-   * reasonix → dsh → codex → claude → gemini → opencode → pi。
-   * 对未注册但已安装的常见 CLI（claude/gemini/opencode/pi）自动套用内置零配置配方并热注册。
-   */
-  private pickFallbackAdapter(
-    failedAdapterId: string,
-    statuses: AdapterProbeStatus[],
-  ): { adapter: WorkerAdapter; status: AdapterProbeStatus } | undefined {
-    const byId = new Map(statuses.map((item) => [item.id, item]));
-    for (const candidateId of LOCAL_CLI_FALLBACK_PRIORITY) {
-      if (candidateId === failedAdapterId) continue;
-      const status = byId.get(candidateId);
-      if (!status?.available) continue;
-      const registered = this.adapters.get(candidateId);
-      if (
-        registered &&
-        registered.executionMode === 'local' &&
-        registered.id !== 'openai-compat'
-      ) {
-        return { adapter: registered, status };
-      }
-      const recipe = getBuiltinCliRecipe(candidateId);
-      const resolvedPath = status.resolvedPath?.trim();
-      if (recipe && resolvedPath) {
-        const fallbackAdapter = new CustomCliAdapter({
-          id: recipe.id,
-          displayName: recipe.displayName,
-          command: resolvedPath,
-          argsTemplate: [...recipe.argsTemplate],
-          ...(recipe.resumeArgsTemplate
-            ? { resumeArgsTemplate: [...recipe.resumeArgsTemplate] }
-            : {}),
-          parser: recipe.parser,
-        });
-        this.adapters.register(fallbackAdapter);
-        return { adapter: fallbackAdapter, status };
-      }
-    }
-    return undefined;
-  }
-
-  /** v2.0.0：回退到不同 CLI 时选用该 CLI 的通用默认模型，避免把原引擎模型名误传给不兼容 CLI */
-  private defaultModelForFallbackAdapter(
-    adapterId: string,
-    fallbackModel: string | undefined,
-  ): string {
-    switch (adapterId) {
-      case 'codex':
-        return 'default';
-      case 'reasonix':
-        return 'deepseek-flash';
-      case 'dsh':
-        return 'deepseek-chat';
-      default:
-        return (fallbackModel ?? '').trim() || 'default';
-    }
-  }
-
-  /** v2.0.0：本机没有任何可用外部 CLI 时输出清晰友好的安装指引错误 */
-  private buildNoLocalCliError(
-    role: RoleSpec,
-    failedAdapterId: string,
-    reason?: string,
-  ): string {
-    const hints = LOCAL_CLI_FALLBACK_PRIORITY.map((id) => {
-      const info = getCliInstallInfo(id);
-      return `- ${id}: ${info?.installHint ?? '请按官方文档安装并确保在 PATH 中'}`;
-    }).join('\n');
-    return (
-      `无法派发子 Agent（角色 ${role.id}）：其适配器 "${failedAdapterId}" 在本机未安装或不可用` +
-      `${reason ? `（${reason}）` : ''}，且未检测到任何可用的外部 CLI。\n` +
-      `请先安装任一外部 CLI 后重试：\n${hints}\n` +
-      '安装完成后请运行 `npx agent-sidecar doctor` 检查本机 CLI 与适配器状态。'
-    );
   }
 
   private requireAgent(id: string): AgentRunRecord {

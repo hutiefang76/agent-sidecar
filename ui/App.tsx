@@ -221,9 +221,11 @@ export type FollowHostKind = 'codex' | 'antigravity';
 export interface FollowUrlParams {
   host?: FollowHostKind;
   follow: boolean;
+  /** v2.4.0：URL 级会话锁定（conversationId，兼容 conversation 别名） */
+  conversationId?: string;
 }
 
-/** 解析右侧同屏自动跟随 URL 参数：host 支持 codex / antigravity，follow 支持 1 / true */
+/** 解析右侧同屏自动跟随 URL 参数：host 支持 codex / antigravity，follow 支持 1 / true；同时解析 conversationId 会话锁 */
 export function parseFollowSearch(search: string): FollowUrlParams {
   try {
     const params = new URLSearchParams(search || '');
@@ -232,7 +234,16 @@ export function parseFollowSearch(search: string): FollowUrlParams {
       hostRaw === 'codex' || hostRaw === 'antigravity' ? hostRaw : undefined;
     const followRaw = (params.get('follow') ?? '').trim().toLowerCase();
     const follow = followRaw === '1' || followRaw === 'true';
-    return { ...(host ? { host } : {}), follow };
+    const convRaw = (
+      params.get('conversationId') ??
+      params.get('conversation') ??
+      ''
+    ).trim();
+    return {
+      ...(host ? { host } : {}),
+      follow,
+      ...(convRaw ? { conversationId: convRaw } : {}),
+    };
   } catch {
     return { follow: false };
   }
@@ -241,6 +252,30 @@ export function parseFollowSearch(search: string): FollowUrlParams {
 function readUrlFollowParams(): FollowUrlParams {
   if (typeof window === 'undefined') return { follow: false };
   return parseFollowSearch(window.location.search);
+}
+
+/**
+ * v2.1.2：浏览器 HTTP 模式把当前页签锁定为“跟随指定宿主”（写入 ?host=<host>&follow=1，
+ * 保留 token 等其它参数），刷新后依然牢牢锁定，不会落入裸地址默认聚焦。
+ */
+function syncUrlFollowLock(host: FollowHostKind): void {
+  if (typeof window === 'undefined' || !window.history?.replaceState) return;
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set('host', host);
+    url.searchParams.set('follow', '1');
+    url.searchParams.delete('pipeline');
+    // v2.4.0：手动切换为宿主跟随模式时解除 URL 级会话锁
+    url.searchParams.delete('conversationId');
+    url.searchParams.delete('conversation');
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${url.pathname}${url.search}${url.hash}`,
+    );
+  } catch {
+    // 忽略 URL 同步失败
+  }
 }
 
 /** 浏览器 HTTP 模式下轻同步 ?pipeline=<id>（replaceState，不触发刷屏/历史堆积，保留 token 等参数） */
@@ -648,15 +683,21 @@ export function App(): React.ReactElement {
   const selectedPipelineIdRef = useRef<string | undefined>(undefined);
   const userPinnedPipelineRef = useRef(false);
   const latestKnownPipelineIdRef = useRef<string | undefined>(undefined);
-  /** v2.0.0：右侧同屏自动跟随模式（?host=codex&follow=1） */
-  const [followParams] = useState<FollowUrlParams>(() => readUrlFollowParams());
+  /** v2.0.0：右侧同屏自动跟随模式（?host=codex&follow=1 或仅 ?host=codex） */
+  const [followParams, setFollowParams] = useState<FollowUrlParams>(() => readUrlFollowParams());
   const followHost = followParams.host;
-  const followRequested = Boolean(followHost && followParams.follow);
+  /** v2.4.0：URL 带 conversationId（兼容 conversation）时，当前页签自动绑定并永久锁定该主会话（多窗口并行不串台） */
+  const urlLockedConvId = followParams.conversationId;
+  const convLocked = Boolean(urlLockedConvId);
+  // v2.1.2：只要 URL 带合法 host（不论是否带 follow=1）即保持该宿主跟随状态，绝不被 Antigravity 推送切走
+  // v2.4.0：存在 URL 级会话锁定时不进入跨会话跟随，严格锁定该 conversationId
+  const followRequested = Boolean(followHost) && !convLocked;
   const [followPaused, setFollowPaused] = useState(false);
   const followActive = followRequested && !followPaused;
   const followHostRef = useRef<FollowHostKind | undefined>(followHost);
   const followActiveRef = useRef(followActive);
   const followPausedRef = useRef(followPaused);
+  const urlLockedConvIdRef = useRef<string | undefined>(urlLockedConvId);
   /** v2.0.0：从首次空态引导直达「总控 → 本机 Agent」页签 */
   const [globalLaunchTab, setGlobalLaunchTab] = useState<
     'sessions' | 'agents' | undefined
@@ -967,8 +1008,10 @@ export function App(): React.ReactElement {
     followHostRef.current = followHost;
     followActiveRef.current = followActive;
     followPausedRef.current = followPaused;
-    setFollowRuntimeState(followHost, followActive);
-  }, [followHost, followActive, followPaused]);
+    urlLockedConvIdRef.current = urlLockedConvId;
+    // v2.4.0：把 URL 级会话锁同步给 transport，SSE 与轮询请求强制携带该 conversationId
+    setFollowRuntimeState(followHost, followActive, urlLockedConvId);
+  }, [followHost, followActive, followPaused, urlLockedConvId]);
 
   /** v2.0.0：进入跟随模式时清除单会话绑定，保证跨会话跟随该宿主最新活跃流水线 */
   useEffect(() => {
@@ -978,6 +1021,16 @@ export function App(): React.ReactElement {
     clearPersistedScopedConvId();
     userPinnedPipelineRef.current = false;
   }, [followRequested]);
+
+  /** v2.4.0：URL 带 conversationId 时，当前浏览器标签页强制绑定并持久化锁定到该主会话 */
+  useEffect(() => {
+    urlLockedConvIdRef.current = urlLockedConvId;
+    if (!convLocked || !urlLockedConvId) return;
+    scopedConvIdRef.current = urlLockedConvId;
+    setScopedConvId(urlLockedConvId);
+    persistScopedConvId(urlLockedConvId);
+    userPinnedPipelineRef.current = false;
+  }, [convLocked, urlLockedConvId]);
 
   useEffect(() => {
     selectedPipelineIdRef.current = selectedPipelineId;
@@ -990,11 +1043,36 @@ export function App(): React.ReactElement {
   const applySnap = useCallback((incoming: WorkbenchSnapshot, fromHostPush = false) => {
     if (!mountedRef.current) return;
     if (fromHostPush) hasHostPushRef.current = true;
+    const lockedConvNow = urlLockedConvIdRef.current;
+    // v2.4.0：URL 级会话锁定，来自其他会话的推送 / 在途响应一律丢弃，绝不串台
+    if (
+      lockedConvNow &&
+      incoming.scopedConversationId &&
+      incoming.scopedConversationId !== lockedConvNow
+    ) {
+      return;
+    }
     /** v2.0.0：跟随模式跨会话全量跟随；暂停跟随时固定当前流水线，不让宿主推送覆盖 */
     const followActiveNow =
       followActiveRef.current && Boolean(followHostRef.current);
     const followPinnedNow =
       Boolean(followHostRef.current) && followPausedRef.current;
+    // v2.1.2：跟随模式下严格坚守当前宿主：来自其他宿主（如 Antigravity）的推送 / 在途旧响应一律丢弃，绝不切走当前页签
+    const followHostNow = followHostRef.current;
+    if (followActiveNow && followHostNow) {
+      const incomingFollowHost = (incoming.followHost ?? '').trim().toLowerCase();
+      if (incomingFollowHost && incomingFollowHost !== followHostNow) return;
+      const incomingPipelines = incoming.pipelines ?? [];
+      if (
+        !incomingFollowHost &&
+        incomingPipelines.length > 0 &&
+        !incomingPipelines.some((p) =>
+          (p.hostKind ?? '').trim().toLowerCase().includes(followHostNow),
+        )
+      ) {
+        return;
+      }
+    }
     // v1.5.0 AI 自动绑定：宿主对话里的 AI 调用 workbench_open(conversationId) /
     // pipeline_create(conversationId) 推送快照时，自动锁定当前主会话并聚焦对应流水线，
     // 不再需要用户手动点「绑定 / 认领当前会话」。
@@ -1024,7 +1102,14 @@ export function App(): React.ReactElement {
       }
     }
     let next = incoming;
-    if (followActiveNow) {
+    if (lockedConvNow) {
+      // v2.4.0：URL 级会话锁定，强制保持锁定会话与严格会话作用域
+      next = {
+        ...next,
+        scopedConversationId: lockedConvNow,
+        strictSessionScope: true,
+      };
+    } else if (followActiveNow) {
       // v2.0.0：跟随模式跨会话，不绑定单一主会话、不跳总控
       next = {
         ...next,
@@ -1551,7 +1636,9 @@ export function App(): React.ReactElement {
     const t = transportRef.current;
     if (t) {
       const followOpts: SnapshotFetchOptions | undefined =
-        followActiveRef.current && followHost ? { followHost } : undefined;
+        followActiveRef.current && followHostRef.current
+          ? { followHost: followHostRef.current }
+          : undefined;
       void t
         .fetchSnapshot(
           undefined,
@@ -1602,7 +1689,9 @@ export function App(): React.ReactElement {
     const t = transportRef.current;
     if (t) {
       const followOpts: SnapshotFetchOptions | undefined =
-        followActiveRef.current && followHost ? { followHost } : undefined;
+        followActiveRef.current && followHostRef.current
+          ? { followHost: followHostRef.current }
+          : undefined;
       void t
         .fetchSnapshot(
           followOpts
@@ -1625,7 +1714,7 @@ export function App(): React.ReactElement {
   };
 
   useEffect(() => {
-    setFollowRuntimeState(followHost, followActiveRef.current);
+    setFollowRuntimeState(followHost, followActiveRef.current, urlLockedConvIdRef.current);
     const t = createTransport();
     transportRef.current = t;
     setTransport(t);
@@ -1634,6 +1723,11 @@ export function App(): React.ReactElement {
     const resolveUrlPipelineFocus = async (hostCaps: UiHostCapabilities) => {
       const urlPid = urlFocusPendingRef.current;
       if (!urlPid) return;
+      if (followHostRef.current && !urlLockedConvIdRef.current) {
+        // v2.1.2：跟随模式严格由 host 主导，忽略 URL ?pipeline 直达，避免被固定到其他宿主流水线
+        urlFocusPendingRef.current = undefined;
+        return;
+      }
       try {
         let matched = rawSnapRef.current?.pipelines.find(
           (p) => p.id === urlPid,
@@ -1694,8 +1788,8 @@ export function App(): React.ReactElement {
         // 宿主已经主动推送过本会话快照：不再无条件拉取默认快照覆写本会话绑定
         if (!hasHostPushRef.current) {
           const followOpts: SnapshotFetchOptions | undefined =
-            followActiveRef.current && followHost
-              ? { followHost }
+            followActiveRef.current && followHostRef.current
+              ? { followHost: followHostRef.current }
               : undefined;
           const initial = await t.fetchSnapshot(
             undefined,
@@ -1768,8 +1862,8 @@ export function App(): React.ReactElement {
           }
         } else {
           const followOpts: SnapshotFetchOptions | undefined =
-            followActiveRef.current && followHost
-              ? { followHost }
+            followActiveRef.current && followHostRef.current
+              ? { followHost: followHostRef.current }
               : undefined;
           const requestConvId = followOpts ? undefined : scopedConvIdRef.current;
           const next = await t.fetchSnapshot(
@@ -2432,7 +2526,9 @@ export function App(): React.ReactElement {
         }
       } else {
         const followOpts: SnapshotFetchOptions | undefined =
-          followActiveRef.current && followHost ? { followHost } : undefined;
+          followActiveRef.current && followHostRef.current
+            ? { followHost: followHostRef.current }
+            : undefined;
         const requestConvId = followOpts ? undefined : scopedConvIdRef.current;
         const next = await t.fetchSnapshot(
           followOpts
@@ -2506,6 +2602,27 @@ export function App(): React.ReactElement {
       setSelectedPipelineId(pinned);
     }
     notify(`已暂停跟随 ${label}，固定查看当前流水线`);
+  };
+
+  /**
+   * v2.1.2 顶栏药丸：即便从裸地址进入，点一下立刻把当前页签锁定为「跟随 Codex」
+   * （同步 replaceState 写入 ?host=codex&follow=1，刷新后依然牢牢锁定在 Codex，不被 Antigravity 推送切走）。
+   */
+  const handleLockFollowHost = (host: FollowHostKind) => {
+    followHostRef.current = host;
+    followActiveRef.current = true;
+    followPausedRef.current = false;
+    urlLockedConvIdRef.current = undefined;
+    setFollowParams({ host, follow: true });
+    setFollowPaused(false);
+    setFollowRuntimeState(host, true, undefined);
+    userPinnedPipelineRef.current = false;
+    scopedConvIdRef.current = undefined;
+    setScopedConvId(undefined);
+    clearPersistedScopedConvId();
+    syncUrlFollowLock(host);
+    notify(`已锁定跟随 ${hostKindLabel(host)}，当前页签将持续跟随该宿主最新活跃流水线`);
+    void fetchFollowSnapshotNow();
   };
 
   /** 把主 AI 监督告警直接推回主对话上下文，要求主 AI 改用 agent_spawn 下沉执行 */
@@ -5207,8 +5324,21 @@ export function App(): React.ReactElement {
           <span className="brand-sub">边车台</span>
         </span>
 
-        {/* v2.0.0：右侧同屏自动跟随药丸开关（?host=codex&follow=1）：● 跟随 Codex ⇄ ○ 已暂停跟随 Codex，一键暂停/恢复 */}
-        {followHost && followRequested && (
+        {/* v2.4.0：URL 级会话锁定（?conversationId=...）时顶栏显示原宿主徽章 + 会话短 ID，明确多窗口并行不串台 */}
+        {urlLockedConvId ? (
+          <span
+            className="follow-pill active"
+            aria-label={`已锁定当前会话 ${formatShortSessionId(urlLockedConvId) ?? urlLockedConvId}${
+              followHost ? `（${hostKindLabel(followHost)}）` : ''
+            }：多窗口并行锁死本会话不串台`}
+            title={`🔒 已锁定当前页签到主会话 ${
+              formatShortSessionId(urlLockedConvId) ?? urlLockedConvId
+            }（${urlLockedConvId}），多窗口并行锁死本会话不串台`}
+          >
+            🔒 {followHost ? `${hostKindLabel(followHost)} · ` : ''}
+            {formatShortSessionId(urlLockedConvId) ?? urlLockedConvId}
+          </span>
+        ) : followHost ? (
           <button
             type="button"
             className={`follow-pill ${followActive ? 'active' : 'paused'}`}
@@ -5229,7 +5359,17 @@ export function App(): React.ReactElement {
               ? `● 跟随 ${hostKindLabel(followHost)}`
               : `○ 已暂停跟随 ${hostKindLabel(followHost)}`}
           </button>
-        )}
+        ) : caps.mode === 'http' ? (
+          <button
+            type="button"
+            className="follow-pill"
+            aria-label="跟随 Codex：点击把当前页签锁定为跟随 Codex 宿主"
+            title="● 点击锁定当前页签为跟随 Codex（写入 ?host=codex&follow=1，刷新后依然锁定在 Codex，不被 Antigravity 推送切走）"
+            onClick={() => handleLockFollowHost('codex')}
+          >
+            ● 跟随 Codex
+          </button>
+        ) : null}
 
         {/* v1.6.1：纯空态（没有任何已打开流水线）只保留品牌 + 总控 + 刷新/新版 */}
         {hasOpenPipeline &&

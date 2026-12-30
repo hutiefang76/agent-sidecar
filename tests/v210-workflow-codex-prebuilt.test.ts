@@ -48,16 +48,16 @@ function restoreEnvValue(key: string, value: string | undefined): void {
 
 /* ------------------ 测试 1：版本一致性 ------------------ */
 
-test('1. 版本一致性：src/shared/version.ts、package.json、plugin/plugin.json 均为 2.3.0', () => {
+test('1. 版本一致性：src/shared/version.ts、package.json、plugin/plugin.json 均为 2.4.0', () => {
   const pkg = JSON.parse(
     fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'),
   ) as { version: string };
   const plugin = JSON.parse(
     fs.readFileSync(path.join(ROOT_DIR, 'plugin', 'plugin.json'), 'utf8'),
   ) as { version: string };
-  assert.equal(APP_VERSION, '2.3.0');
-  assert.equal(pkg.version, '2.3.0');
-  assert.equal(plugin.version, '2.3.0');
+  assert.equal(APP_VERSION, '2.4.0');
+  assert.equal(pkg.version, '2.4.0');
+  assert.equal(plugin.version, '2.4.0');
   assert.equal(pkg.version, APP_VERSION);
   assert.equal(plugin.version, APP_VERSION);
 });
@@ -205,7 +205,7 @@ test('4. GET /api/health 返回 sseClients 且不泄露本地路径；getActiveS
     const json0 = JSON.parse(raw0) as Record<string, unknown>;
     assert.equal(json0.ok, true);
     assert.equal(json0.app, 'agent-sidecar');
-    assert.equal(json0.version, '2.3.0');
+    assert.equal(json0.version, '2.4.0');
     assert.equal(typeof json0.sseClients, 'number', 'sseClients 必须是数值');
     assert.equal(json0.sseClients, 0);
     assert.equal('dataDir' in json0, false, '/api/health 不得返回明文 dataDir');

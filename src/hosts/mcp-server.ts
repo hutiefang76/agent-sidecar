@@ -184,11 +184,34 @@ export function buildHostFollowWebUrl(baseWebUrl: string, host: string): string 
 }
 
 /**
+ * v2.4.0：构造宿主多窗口严格会话锁定链接（?host=codex&conversationId=<encodedConvId>），
+ * 同一宿主的多个窗口并行打开看板时，各自锁死本会话，绝不被同宿主另一个窗口切走。
+ */
+export function buildHostConversationLockWebUrl(
+  baseWebUrl: string,
+  host: string,
+  conversationId: string,
+): string {
+  try {
+    const u = new URL(baseWebUrl);
+    u.pathname = '/';
+    u.search = '';
+    u.searchParams.set('host', host);
+    u.searchParams.set('conversationId', conversationId);
+    return u.toString();
+  } catch {
+    const clean = baseWebUrl.replace(/\/+$/, '');
+    return `${clean}/?host=${encodeURIComponent(host)}&conversationId=${encodeURIComponent(conversationId)}`;
+  }
+}
+
+/**
  * v1.6.0：Codex CLI / 桌面端一键在系统默认浏览器打开 Web 工作台的安全校验：
  * 严格仅允许 http://127.0.0.1:<port>/... 或 http://localhost:<port>/... 环回地址，
  * 且 URL 中不得出现任何 shell 元字符 / 控制字符（防命令注入）。
  * v2.1.0：唯一放行 '&' 的情形是固定的同屏自动跟随查询（?host=codex&follow=1 / ?host=antigravity&follow=1），
  * 仍严格限定为根路径、精确查询串且值为受控枚举，其余任意 shell 元字符一律拒绝。
+ * v2.4.0：额外放行受控字符集内的会话锁定查询（?host=<codex|antigravity>&conversationId=<安全字符>）。
  */
 export function isSafeLoopbackWorkbenchUrl(url: string): boolean {
   const raw = (typeof url === 'string' ? url : '').trim();
@@ -210,10 +233,13 @@ export function isSafeLoopbackWorkbenchUrl(url: string): boolean {
     '?host=codex&follow=1',
     '?host=antigravity&follow=1',
   ]);
+  const SAFE_CONVERSATION_LOCK_SEARCH =
+    /^\?host=(?:codex|antigravity)&conversationId=[A-Za-z0-9._:-]+$/;
   const isKnownFollowQuery =
     parsed.pathname === '/' &&
     parsed.hash === '' &&
-    SAFE_FOLLOW_SEARCHES.has(parsed.search);
+    (SAFE_FOLLOW_SEARCHES.has(parsed.search) ||
+      SAFE_CONVERSATION_LOCK_SEARCH.test(parsed.search));
   const forbidden = isKnownFollowQuery
     ? /[\s\u0000-\u001f\u007f"'`$|<>^%!;()\\]/
     : /[\s\u0000-\u001f\u007f"'`$&|<>^%!;()\\]/;
@@ -935,6 +961,10 @@ export function createSidecarMcpServer(
         ? buildPipelineDirectWebUrl(baseWebUrl, targetPipelineId)
         : baseWebUrl;
       const codexFollowUrl = buildHostFollowWebUrl(baseWebUrl, 'codex');
+      // v2.4.0：拿到当前会话 ID 时，Codex 多窗口并行优先给出本会话专属锁定链接
+      const codexConversationLockUrl = resolvedConvId
+        ? buildHostConversationLockWebUrl(baseWebUrl, 'codex', resolvedConvId)
+        : undefined;
       // v2.1.1：openInBrowser 三态：
       // - 显式 true：拉起外部系统默认浏览器（供纯终端无内置浏览器的 Codex CLI 使用）；
       // - 显式 false：绝不拉起；
@@ -967,30 +997,55 @@ export function createSidecarMcpServer(
       }
 
       const openInBrowserFn = openInDefaultBrowserImpl ?? openUrlInDefaultBrowser;
+      // v2.1.2：Codex 宿主上下文统一使用带 ?host=codex&follow=1 的主链接，
+      // 不再把裸地址（http://127.0.0.1:3777）放在显眼位置，避免 Codex 打开裸 URL 后落入 Antigravity 托管单例的默认聚焦串到其他会话。
+      // v2.4.0：若拿到当前会话 ID，Codex 主链接优先切换为本会话专属锁定链接（多窗口并行不串台），
+      // 同时仍保留全局跟随链接 ?host=codex&follow=1 供单看板自动跟随。
+      const codexPrimaryUrl = codexConversationLockUrl ?? codexFollowUrl;
+      const primaryOpenUrl = isCodexContext ? codexPrimaryUrl : directWebUrl;
       let openedInBrowser = false;
       let autoBrowserHint = '';
       if (openInBrowser === true) {
         // v2.1.1：仅显式 openInBrowser: true 才拉起外部系统默认浏览器（供纯终端无内置浏览器的 Codex CLI 使用）
-        openedInBrowser = openInBrowserFn(directWebUrl);
+        openedInBrowser = openInBrowserFn(primaryOpenUrl);
       } else if (openInBrowser === undefined && isCodexContext) {
         // v2.1.1：Codex 默认不再自动拉起外部系统浏览器，优先引导在 Codex 桌面端右侧内置浏览器/页面标签打开
         if (activeSseClients <= 0) {
-          autoBrowserHint = `\n请优先使用 Codex 桌面端右侧内置浏览器/页面标签打开 AgentSidecar 看板：${codexFollowUrl}（不要只停留在对话内嵌小窗，也无需另开外部系统浏览器；若当前为纯终端 CLI 无内置浏览器，可传 openInBrowser: true 拉起系统浏览器）`;
+          autoBrowserHint = `\n请优先使用 Codex 桌面端右侧内置浏览器/页面标签打开 AgentSidecar 看板：${codexPrimaryUrl}（${
+            codexConversationLockUrl ? '多窗口并行时锁死本会话不串台，' : ''
+          }不要只停留在对话内嵌小窗，也无需另开外部系统浏览器；若当前为纯终端 CLI 无内置浏览器，可传 openInBrowser: true 拉起系统浏览器）`;
         } else {
           // 已有浏览器或 Codex 右侧分屏在线：静默广播切换让在线看板刷新，绝不重复打开新标签页
           orchestrator.notifyWorkbenchChange(targetPipelineId);
           autoBrowserHint = `\n检测到已有 ${activeSseClients} 个看板客户端在线，已自动同步切换（无需重复打开新页签）。`;
         }
       }
-      const codexHintLine = `Web 工作台直达（Codex 桌面端请优先贴入右侧内置浏览器「新标签页 → 页面 URL」实现同屏，或直接在浏览器打开）：${directWebUrl}\nCodex 右侧内置浏览器自动跟随链接（自动聚焦 Codex 宿主下最新活跃流水线）：${codexFollowUrl}`;
+      const codexHintLine = isCodexContext
+        ? `Codex 右侧内置浏览器自动跟随主链接（自动锁定 Codex 宿主最新活跃流水线，请优先打开此链接）：${codexFollowUrl}${
+            targetPipelineId
+              ? `\n指定流水线直达链接（可选）：${directWebUrl}`
+              : ''
+          }`
+        : `Web 工作台直达（Codex 桌面端请优先贴入右侧内置浏览器「新标签页 → 页面 URL」实现同屏，或直接在浏览器打开）：${directWebUrl}\nCodex 右侧内置浏览器自动跟随链接（自动聚焦 Codex 宿主下最新活跃流水线）：${codexFollowUrl}`;
       const openHintLine = `${
         openInBrowser === true && openedInBrowser
           ? '\n已自动在系统默认浏览器中打开上方 Web 工作台（如未弹出请手动复制链接打开，不影响本面板）。'
           : ''
       }${autoBrowserHint}`;
-      const webLine = targetPipelineId
-        ? `Web 工作台直达链接（全端通用，支持 Codex CLI / 浏览器直接打开）：${directWebUrl}\n${codexHintLine}\nAgentSidecar 总控：${baseWebUrl}${openHintLine}`
-        : `Web 工作台（全端通用，支持 Codex CLI / 浏览器直接打开）：${baseWebUrl}\n${codexHintLine}${openHintLine}`;
+      const codexMainWebLine = codexConversationLockUrl
+        ? `Codex 右侧内置浏览器会话锁定主链接（多窗口并行时锁死本会话不串台，请使用此链接）：${codexConversationLockUrl}\n全局自动跟随链接（单看板自动跟随 Codex 最新活跃流水线，可选）：${codexFollowUrl}${
+            targetPipelineId
+              ? `\n指定流水线直达链接（可选）：${directWebUrl}`
+              : ''
+          }`
+        : targetPipelineId
+          ? `Codex 右侧内置浏览器主链接（自动跟随 Codex 最新活跃流水线，请使用此链接）：${codexFollowUrl}\n指定流水线直达链接（可选）：${directWebUrl}`
+          : `Codex 右侧内置浏览器主链接（自动跟随 Codex 最新活跃流水线，请使用此链接）：${codexFollowUrl}`;
+      const webLine = isCodexContext
+        ? `${codexMainWebLine}\n${openHintLine}`
+        : targetPipelineId
+          ? `Web 工作台直达链接（全端通用，支持 Codex CLI / 浏览器直接打开）：${directWebUrl}\n${codexHintLine}\nAgentSidecar 总控：${baseWebUrl}${openHintLine}`
+          : `Web 工作台（全端通用，支持 Codex CLI / 浏览器直接打开）：${baseWebUrl}\n${codexHintLine}${openHintLine}`;
       const baseSummary =
         `AgentSidecar 监控台已就绪（共 ${snap.roles.length} 个角色模板，${snap.profiles.length} 个 AgentSidecar 档位）。\n${webLine}`;
       const availableCount = snap.availableSessions?.length ?? 0;

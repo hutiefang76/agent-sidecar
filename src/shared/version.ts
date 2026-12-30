@@ -8,8 +8,9 @@
  * v2.2.1：直派模式隐藏未激活内部主占位层（外部主直派时不再生成 boss:internal 占位节点）+ 审校 P2 收口（防伪门禁告警区分 0 门禁与仅 build、档位描述中立化、架构文档同步）。
  * v2.2.2：精准故障根因分类与原始线索直出（rawClue）+ 续跑再失败自动新开干净子 Agent。
  * v2.3.0：orchestrator 拆分为 retry-policy / digest-builder / host-focus / boss-coordinator 子模块 + 历史符号与档位描述中立化统一。
+ * v2.4.0：orchestrator 二期拆分 gate-runner / autonomous-loop / global-overview / agent-executor 四个领域执行模块（宿主识别精简为单一 detectCurrentHostKind）。
  */
-export const APP_VERSION = '2.3.0';
+export const APP_VERSION = '2.4.0';
 export const APP_NAME = 'AgentSidecar';
 export const APP_ID = 'agent-sidecar';
 

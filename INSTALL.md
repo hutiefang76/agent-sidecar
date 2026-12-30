@@ -70,6 +70,33 @@ node bin/agent-sidecar.mjs doctor
 
 > 传统脚本入口 `node scripts/install.mjs` 与 `node scripts/install.mjs --check` 保持 100% 兼容，内部与 `agent-sidecar` 共用同一套实现。
 
+## ⚡ 3 秒一键原地热升级（`agent-sidecar update`）
+
+已安装过 AgentSidecar，想升级到最新版本时，一条命令原地热升级（预编译包，零编译、零依赖）：
+
+```bash
+agent-sidecar update            # 或：node bin/agent-sidecar.mjs update
+agent-sidecar update --check    # 只读查询远程最新版本并与本地比对（不改任何文件）
+agent-sidecar update --no-rules # 刷新宿主安装时不覆盖你已有的 AGENTS.md 规则
+agent-sidecar update --force    # 忽略「存在运行中子 Agent」保护，强制升级（谨慎使用）
+agent-sidecar update --repo <owner/repo>   # 指定 GitHub 仓库（默认 hutiefang76/agent-sidecar）
+agent-sidecar update --help     # 查看 update 子命令完整用法
+```
+
+| 选项 | 作用 |
+| --- | --- |
+| （无选项） | 查询 GitHub Latest Release，原地热升级到最新版本 |
+| `--check` | 只读查询远程最新版本并与本地比对，不修改任何文件 |
+| `--force` | 忽略「存在运行中子 Agent」保护强制升级（默认检测到运行中本地子 Agent 会安全阻断） |
+| `--no-rules` | 刷新宿主安装时不覆盖你已有的 `AGENTS.md` 规则（跳过 Codex 规则围栏写入） |
+| `--repo <owner/repo>` | 指定 GitHub 仓库（默认 `hutiefang76/agent-sidecar`，严格校验 `owner/repo` 格式防注入） |
+| `--port <n>` / `--plugin-dir <dir>` / `--data-dir <dir>` | 覆盖端口 / 插件目录 / 数据目录（用于健康探测与运行态检测） |
+
+- **严格下载白名单**：仅允许 `https:` 且 hostname 命中 `github.com`、`api.github.com`、`objects.githubusercontent.com`、`release-assets.githubusercontent.com`、`codeload.github.com`，其余域名一律拒绝；
+- **只覆盖运行文件**：仅原地覆盖 `dist/`、`bin/`、`scripts/`、`plugin/`、`package.json`、`README.md`、`INSTALL.md`、`docs/ARCHITECTURE.md`、`LICENSE`（逐文件原子替换），**绝不触碰用户数据目录、配置或源码 `src/`、`ui/`**；在开发源码仓内执行时仅安全同步运行产物 `dist/` 并给出清晰提示；
+- **自动刷新宿主**：升级后自动刷新已安装的 Antigravity 插件；如已配置 Codex（`config.toml` 含 `[mcp_servers.agent_sidecar]`）则平滑刷新 MCP 配置，并按 `--no-rules` 决定是否刷新 `AGENTS.md` 规则围栏块；
+- 解压与校验：下载到系统临时目录后调用系统 `tar -xzf`（`shell: false`），校验 `dist/server.mjs`、`dist/index.html`、`bin/agent-sidecar.mjs`、`package.json` 完整存在才开始覆盖。
+
 ### `agent-sidecar install` 选项
 
 | 选项 | 作用 |
@@ -175,6 +202,7 @@ npx agent-sidecar install --dsh
 agent-sidecar doctor [--port 3777] [--plugin-dir <dir>]   # 全面体检（含未安装 CLI 的官方安装命令）
 agent-sidecar open [--codex] [--port 3777] [--data-dir <dir>]
 agent-sidecar serve [server 参数...]                      # 前台启动 dist/server.mjs
+agent-sidecar update [--check] [--force] [--no-rules] [--repo <owner/repo>]   # 一键原地热升级到最新 Release
 agent-sidecar uninstall                                   # 打印安全卸载与清理指南（不自动删文件）
 agent-sidecar --help
 agent-sidecar --version
@@ -230,7 +258,7 @@ node scripts/install.mjs web [--port 3777] [--data-dir <dir>]   # 固定端口�
 
 ## 分级热升级与生效矩阵
 
-> 本节是分级热升级与生效规则的唯一权威来源。升级通过 MCP 工具 `plugin_update_check` 从本机源码仓库执行：
+> 本节是分级热升级与生效规则的唯一权威来源。两种升级方式：命令行 `agent-sidecar update`（从 GitHub Latest Release 下载预编译包原地热升级，见上文「⚡ 3 秒一键原地热升级」）；或通过 MCP 工具 `plugin_update_check` 从本机源码仓库执行：
 
 ```text
 // 1) 默认仅检查差异（dryRun，不写任何文件）
@@ -296,7 +324,8 @@ Remove-Item -Recurse -Force "$HOME\.gemini\config\plugins\agent-sidecar"
 | Codex 已存在旧版配置段 | 运行 `npx agent-sidecar install --codex-apply`（或 `node scripts/install.mjs --codex-update`）自动备份并迁移为 `[mcp_servers.agent_sidecar]` |
 | Antigravity 看不到工具 | 重载或重启 IDE，确认插件目录下存在 `bin/server.mjs` 与 `plugin.json`，再运行 `npx agent-sidecar doctor` |
 | `~/.claude.json` 解析失败 | 该文件不是合法 JSON；先修复它，再运行 `npx agent-sidecar install --claude`，或按打印的片段手动加入 |
-| 升级提示仍有运行中的子 Agent | 等待子 Agent 收尾后再升级；确需强制时才传 `force: true` |
+| 升级提示仍有运行中的子 Agent | 等待子 Agent 收尾后再升级；确需强制时才传 `force: true`（CLI 侧为 `agent-sidecar update --force`） |
+| `agent-sidecar update` 提示远程版本查询失败 | 检查网络与 GitHub 可达性；也可用 `--repo <owner/repo>` 指定仓库；`--check` 只读比对，不改任何文件 |
 | 升级后新规则或菜单未出现 | 对照「分级热升级与生效矩阵」：`rules/AGENTS.md` 与 Codex 围栏块需新开对话，`plugin.json` / `mcp_config.json` 需重启 Antigravity，`bin/server.mjs` 需刷新 MCP |
 | 浏览器打开 Web 工作台 | 运行 `npx agent-sidecar open` 后访问固定地址 `http://127.0.0.1:3777`（同数据目录已在运行时直接复用） |
 | 顶栏出现「发现新版 vX.Y.Z · 点此刷新」 | 由你手动点击才切换新版（避免冲丢正在写的草稿）；Web 模式点击刷新页面，MCP 面板模式关闭并重开面板即可 |

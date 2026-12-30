@@ -2,7 +2,13 @@
 
 > **AgentSidecar**（`agent-sidecar`，中文昵称「边车台」）是给原生 AI App（Antigravity / Codex / Claude Code / DeepSeek Harness / Reasonix …）加装的 **MCP 侧车（sidecar）**：主 AI 继续用你正在用的 App 与模型，重复、批量的编码 / 检索 / 测试工作下沉给更便宜的官方 CLI 子 Agent；1% ~ 80% 省流路由、两层直派 / 三层 Boss 自适应 DAG、四层真门禁与防伪门禁测评、精准根因诊断与活跃焦点灰化、独立只读审核，全部在本地环回里运行。
 >
-> 当前版本：**v2.3.0** · 许可证：[MIT](./LICENSE) · 运行要求：**Node.js >= 20**
+> 当前版本：**v2.4.0** · 许可证：[MIT](./LICENSE) · 运行要求：**Node.js >= 20**
+
+## 📸 实机界面预览
+
+![AgentSidecar 工作台动态 DAG 与四层门禁](docs/screenshots/workbench-dag.png)
+
+![AgentSidecar 总控两栏与本机 CLI 矩阵](docs/screenshots/global-console.png)
 
 ## 为什么不另起炉灶？
 
@@ -78,7 +84,7 @@ npx agent-sidecar open
 npm ci
 npm run build
 node bin/agent-sidecar.mjs install --auto
-npm run pack:prebuilt   # 生成 release/agent-sidecar-v2.3.0-prebuilt.tar.gz 预编译包（发布用）
+npm run pack:prebuilt   # 生成 release/agent-sidecar-v2.4.0-prebuilt.tar.gz 预编译包（发布用）
 ```
 
 更多子命令：
@@ -86,9 +92,26 @@ npm run pack:prebuilt   # 生成 release/agent-sidecar-v2.3.0-prebuilt.tar.gz �
 ```bash
 node bin/agent-sidecar.mjs open --codex   # 打开 Codex 常驻跟随视图（?host=codex&follow=1）
 node bin/agent-sidecar.mjs serve          # 前台启动 dist/server.mjs（透传参数）
+node bin/agent-sidecar.mjs update         # 一键原地热升级到 GitHub 最新 Release
 node bin/agent-sidecar.mjs uninstall      # 打印安全卸载与清理指南
 node bin/agent-sidecar.mjs --help         # 全部命令与参数
 ```
+
+## ⚡ 3 秒一键原地热升级（`agent-sidecar update`）
+
+已经装好 v2.4.0 之前的版本？一条命令原地热升级，无需重新下载解压或编译：
+
+```bash
+agent-sidecar update            # 或：node bin/agent-sidecar.mjs update
+agent-sidecar update --check    # 只读查询远程最新版本并与本地比对（不改任何文件）
+agent-sidecar update --no-rules # 刷新宿主安装时不覆盖你已有的 AGENTS.md 规则
+agent-sidecar update --force    # 忽略「存在运行中子 Agent」保护，强制升级（谨慎使用）
+```
+
+- **安全白名单**：仅以 `https:` 从 `github.com` / `api.github.com` / `objects.githubusercontent.com` / `release-assets.githubusercontent.com` / `codeload.github.com` 下载预编译包，其它域名一律拒绝；`--repo <owner/repo>` 默认 `hutiefang76/agent-sidecar` 并做严格格式校验。
+- **运行态保护**：默认检测本地 3777 看板与运行中的本地子 Agent，有在途任务时安全阻断并提示；`--force` 才强制继续。
+- **只覆盖运行文件**：仅原地更新 `dist/`、`bin/`、`scripts/`、`plugin/`、`package.json`、`README.md`、`INSTALL.md`、`docs/ARCHITECTURE.md`、`LICENSE`，**绝不触碰你的数据目录、配置或源码 `src/`、`ui/`**；随后自动刷新已安装的 Antigravity 插件，并平滑刷新已配置的 Codex 接入（可透传 `--no-rules`）。
+- 升级完成后按「生效提示」操作：工作台界面重开面板即生效，MCP 服务端刷新 / 重连生效，规则与钩子新开对话生效。
 
 ## 🧩 多宿主使用指南
 
@@ -189,7 +212,7 @@ npx agent-sidecar install --dsh   # 打印可直接粘贴的 mcpServers 配置�
 ## 目录结构
 
 ```text
-bin/agent-sidecar.mjs   # 统一跨平台 CLI（install / doctor / open / serve / uninstall）
+bin/agent-sidecar.mjs   # 统一跨平台 CLI（install / doctor / open / serve / update / uninstall）
 scripts/install.mjs     # 共享安装核心库与传统脚本入口（node scripts/install.mjs）
 scripts/pack-prebuilt.mjs  # 零依赖预编译打包脚本（npm run pack:prebuilt → release/*.tar.gz）
 plugin/                 # Antigravity 插件清单、常驻规则与 sidecar Skill
@@ -208,7 +231,7 @@ npm install
 npm run typecheck   # TypeScript 严格模式检查
 npm test            # node:test 全量单测
 npm run build       # 构建 dist/index.html、dist/server.mjs、dist/hook.mjs
-npm run pack:prebuilt  # 打包最小运行集：release/agent-sidecar-v2.3.0-prebuilt.tar.gz（发布用）
+npm run pack:prebuilt  # 打包最小运行集：release/agent-sidecar-v2.4.0-prebuilt.tar.gz（发布用）
 npm run doctor      # 本地体检（agent-sidecar doctor）
 npm run web         # 启动 / 复用固定端口单例 Web 工作台
 ```

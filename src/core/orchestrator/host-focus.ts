@@ -16,9 +16,9 @@ import {
 
 /* ------------------ 宿主识别 / 会话标题 / 自动聚焦与跟随目标解析（0-Token 纯函数） ------------------ */
 
-/** 检测当前宿主 Harness（Antigravity 优先，其次 Codex；无法识别返回 undefined） */
-export function detectCurrentHostKindImpl(
-  env: Record<string, string | undefined>,
+/** 检测当前宿主 Harness（读取 process.env 或显式传入环境字典；Antigravity 优先，其次 Codex；无法识别返回 undefined） */
+export function detectCurrentHostKind(
+  env: Record<string, string | undefined> = process.env,
 ): HostKind | undefined {
   const hasEnv = (key: string): boolean => {
     const value = env[key];
@@ -31,13 +31,6 @@ export function detectCurrentHostKindImpl(
     return 'codex';
   }
   return undefined;
-}
-
-/** 检测当前宿主 Harness（读取 process.env 或显式传入环境字典） */
-export function detectCurrentHostKind(
-  env: Record<string, string | undefined> = process.env,
-): HostKind | undefined {
-  return detectCurrentHostKindImpl(env);
 }
 
 /** 后台轻量刷新 Antigravity 官方对话标题（60 秒 TTL 节流，0 阻塞） */
@@ -129,20 +122,33 @@ export function normalizeFollowHostOption(value?: string): string {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
 }
 
+/** 流水线宿主是否匹配跟随目标 host（归一化后按 hostKind 精确 / 前缀变体包含匹配） */
+export function pipelineMatchesFollowHost(
+  pipeline: PipelineRecord,
+  followHost: string,
+): boolean {
+  const host = normalizeFollowHostOption(followHost);
+  if (!host) return true;
+  const kind = (pipeline.hostKind ?? '').trim().toLowerCase();
+  if (!kind) return false;
+  return kind === host || kind.includes(host);
+}
+
 /**
- * 解析右侧同屏自动跟随参数（?host=codex&follow=1）：
- * 仅当 follow=1/true 且 host 为合法宿主（codex / antigravity）时返回跟随目标。
+ * 解析右侧同屏自动跟随参数（?host=codex&follow=1 与 ?host=codex 等价）：
+ * - 显式传入合法宿主（codex / antigravity）即进入严格宿主跟随，绝不允许回退到其他宿主；
+ * - 仅当 follow 显式为 false / 0 时才关闭跟随（向后兼容 ?host=codex&follow=0）；
+ * - 非法 host 一律不启用跟随。
  */
 export function resolveFollowHostParam(
   hostRaw: string,
   followRaw: string,
 ): 'codex' | 'antigravity' | undefined {
-  const host = (hostRaw ?? '').trim().toLowerCase();
-  const follow = (followRaw ?? '').trim().toLowerCase();
-  return (follow === '1' || follow === 'true') &&
-    (host === 'codex' || host === 'antigravity')
-    ? host
-    : undefined;
+  const host = normalizeFollowHostOption(hostRaw);
+  if (host !== 'codex' && host !== 'antigravity') return undefined;
+  const follow = normalizeFollowHostOption(followRaw);
+  if (follow === '0' || follow === 'false') return undefined;
+  return host;
 }
 
 /** 解析本次快照作用域宿主会话 ID（未显式传 conversationId 时可由 pipelineId 反查） */
@@ -162,21 +168,20 @@ export function resolveScopedConversationId(params: {
   return scopedConversationId;
 }
 
-/** 按会话与 followHost 过滤候选流水线 */
+/** 按会话与 followHost 过滤候选流水线；followHost 存在时严格限定在该宿主流水线范围内（跨会话跟随，绝不混入其他宿主） */
 export function filterPipelinesForScope(
   allPipelines: PipelineRecord[],
   scopedConversationId: string | undefined,
   followHost: string,
 ): PipelineRecord[] {
-  let pipelines = scopedConversationId
-    ? allPipelines.filter((p) => p.hostConversationId === scopedConversationId)
-    : allPipelines;
-  if (followHost) {
-    pipelines = pipelines.filter((p) =>
-      (p.hostKind ?? '').trim().toLowerCase().includes(followHost),
-    );
+  const normalizedHost = normalizeFollowHostOption(followHost);
+  if (normalizedHost) {
+    return allPipelines.filter((p) => pipelineMatchesFollowHost(p, normalizedHost));
   }
-  return pipelines;
+  if (scopedConversationId) {
+    return allPipelines.filter((p) => p.hostConversationId === scopedConversationId);
+  }
+  return allPipelines;
 }
 
 /** followHost 模式：忽略固定 pipelineId，优先该 host 下含运行中子 Agent 的流水线，其次 updatedAt 最新 */
@@ -221,8 +226,12 @@ export function resolveSnapshotFocus(params: {
       : undefined;
   let active: PipelineRecord | undefined = explicitPipeline;
   if (!active && followHost) {
+    // 严格宿主隔离：即使调用方传入未按 host 过滤的列表，也只在该 host 内选择；该 host 无流水线时返回空，绝不回退其他宿主
+    const hostPipelines = params.pipelines.filter((p) =>
+      pipelineMatchesFollowHost(p, followHost),
+    );
     active = resolveFollowTargetPipeline(
-      params.pipelines,
+      hostPipelines,
       params.agentsByPipeline,
       params.activeAgentIds,
       params.nowMs,
