@@ -436,6 +436,100 @@ export function buildPipelineSearchUrl(href: string, pipelineId?: string): strin
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
+/* ------------------ v2.1.1：门禁命令轻量可读化（纯函数，可单测） ------------------ */
+
+/**
+ * 把一长串原始门禁命令行（如 `mvn -o -q -Dbridge.test.fork-count=1 test`）
+ * 归一化为人类可读的短标签（如 `Maven test`），让 DAG 门禁卡片保持极简；
+ * 完整原始命令仍在 title 提示与点击后的门禁详情面板中完整展示。
+ */
+export function formatGateCommandLabel(command?: string | null): string {
+  const raw = (command ?? '').replace(/\s+/g, ' ').trim();
+  if (!raw) return '';
+  const lower = raw.toLowerCase();
+  const tokens = raw.split(' ').map((token) => token.toLowerCase());
+
+  // Maven：只保留生命周期 goal，忽略 -D 参数与 -f/-pl 等选项
+  const mvnIndex = tokens.findIndex((token) =>
+    /^(?:mvn|mvnw|mvn\.cmd|mvnw\.cmd)$/.test(token),
+  );
+  if (mvnIndex >= 0) {
+    const goals = new Set([
+      'clean',
+      'validate',
+      'compile',
+      'test-compile',
+      'test',
+      'package',
+      'verify',
+      'install',
+      'deploy',
+      'integration-test',
+      'site',
+    ]);
+    let goal = '';
+    for (let i = mvnIndex + 1; i < tokens.length; i += 1) {
+      const token = tokens[i]!;
+      if (/^(?:&&|\|\||\||;)$/.test(token)) break;
+      if (token.startsWith('-') || token.includes('=')) continue;
+      if (goals.has(token)) goal = token;
+    }
+    return goal ? `Maven ${goal}` : 'Maven';
+  }
+
+  // npm / pnpm / yarn：识别 test / run <script>
+  const packageTool = /\b(npm|pnpm|yarn)\b/.exec(lower)?.[1];
+  if (packageTool) {
+    const match = new RegExp(
+      `\\b${packageTool}\\s+(run\\s+)?([a-z][\\w:.-]*)`,
+      'i',
+    ).exec(raw);
+    const hasRun = Boolean(match?.[1]);
+    const script = (match?.[2] ?? '').toLowerCase();
+    if (script) {
+      if (script === 'test' || script === 'start') return `${packageTool} ${script}`;
+      if (hasRun) return `${packageTool} run ${script}`;
+      if (['install', 'ci', 'i', 'exec', 'dlx', 'add'].includes(script)) {
+        return packageTool;
+      }
+      return `${packageTool} ${script}`;
+    }
+    return packageTool;
+  }
+
+  if (/\b(?:npx\s+)?tsc\b/.test(lower)) return 'tsc 类型检查';
+  if (/\bvitest\b/.test(lower)) return 'Vitest 测试';
+  if (/\bjest\b/.test(lower)) return 'Jest 测试';
+  if (/\bnode\s+--test\b/.test(lower)) return 'Node 测试';
+  const cargoSub = /\bcargo\s+(test|build|check)\b/.exec(lower)?.[1];
+  if (cargoSub) return `Cargo ${cargoSub}`;
+  if (/\b(?:python\s+-m\s+)?pytest\b/.test(lower)) return 'pytest';
+  if (/\bgo\s+test\b/.test(lower)) return 'go test';
+  if (/\beslint\b/.test(lower)) return 'ESLint';
+  return raw.length > 36 ? `${raw.slice(0, 36)}…` : raw;
+}
+
+const GATE_DURATION_ONLY_RE = /^\d+(?:\.\d+)?\s*(?:ms|s|m|h)$/i;
+const GATE_MINUTE_SECOND_ONLY_RE = /^\d+(?:\.\d+)?\s*(?:m|h)\s*\d+(?:\.\d+)?\s*s$/i;
+
+/**
+ * v2.1.1：剔除门禁子标题中重复的纯耗时片段（原始毫秒数 148704ms / 148.7s / 2m 28s）：
+ * 卡片中部已展示可读耗时，底部摘要与详情身份条不再重复原始毫秒数；无剩余有意义摘要时返回空串。
+ */
+export function stripGateDurationNoise(text?: string | null): string {
+  if (typeof text !== 'string') return '';
+  return text
+    .split(/\s*[·|・]\s*/)
+    .map((part) => part.trim())
+    .filter(
+      (part) =>
+        Boolean(part) &&
+        !GATE_DURATION_ONLY_RE.test(part) &&
+        !GATE_MINUTE_SECOND_ONLY_RE.test(part),
+    )
+    .join(' · ');
+}
+
 /* ------------------ 版本号比较纯函数（从 App.tsx / GlobalConsole.tsx 抽离，零 DOM / 零 CSS 依赖） ------------------ */
 
 /** 解析 `x.y.z` 三段数字版本号；缺失或非法返回 undefined */

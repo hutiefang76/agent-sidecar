@@ -8083,7 +8083,7 @@ select:focus-visible,
   white-space: nowrap;
 }
 
-/* 外部主会话专属概览卡片 + 快速跳转标签按钮 */
+/* 外部主节点概览卡片 + 快速跳转标签按钮 */
 .host-meta-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -8128,13 +8128,6 @@ select:focus-visible,
   border-radius: 9px;
   border: 1px solid color-mix(in srgb, var(--accent-info) 28%, var(--border-subtle));
   background: color-mix(in srgb, var(--accent-info) 5%, var(--bg-secondary));
-}
-
-.host-quick-hint {
-  min-width: 0;
-  font-size: 10.5px;
-  color: var(--text-secondary);
-  overflow-wrap: anywhere;
 }
 
 .host-quick-actions button {
@@ -8297,20 +8290,6 @@ body.is-resizing .unified-detail {
 
 .wide-workspace.workspace-panels-resizable .split-right {
   min-width: 0;
-}
-
-/* 外部主 Agent 对话边界提示（醒目而简洁，不放假输入框） */
-.external-host-boundary {
-  margin: 8px 12px 0;
-  padding: 7px 10px;
-  border-radius: 9px;
-  border: 1px solid color-mix(in srgb, var(--accent-warning) 35%, var(--border-subtle));
-  background: color-mix(in srgb, var(--accent-warning) 8%, var(--bg-secondary));
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 1.55;
-  color: color-mix(in srgb, var(--accent-warning) 35%, var(--text-primary));
-  overflow-wrap: anywhere;
 }
 
 /* DAG 顶栏克制小徽章：外部主直派模式（未启用内部主 Agent） */

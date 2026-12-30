@@ -2,7 +2,7 @@
 
 > **AgentSidecar**（`agent-sidecar`，中文昵称「边车台」）是给原生 AI App（Antigravity / Codex / Claude Code / DeepSeek Harness / Reasonix …）加装的 **MCP 侧车（sidecar）**：主 AI 继续用你正在用的 App 与模型，重复、批量的编码 / 检索 / 测试工作下沉给更便宜的官方 CLI 子 Agent；1% ~ 80% 省流路由、三层实时 DAG、0-Token 门禁、独立只读审核，全部在本地环回里运行。
 >
-> 当前版本：**v2.1.0** · 许可证：[MIT](./LICENSE) · 运行要求：**Node.js >= 20**
+> 当前版本：**v2.1.1** · 许可证：[MIT](./LICENSE) · 运行要求：**Node.js >= 20**
 
 ## 为什么不另起炉灶？
 
@@ -78,7 +78,7 @@ npx agent-sidecar open
 npm ci
 npm run build
 node bin/agent-sidecar.mjs install --auto
-npm run pack:prebuilt   # 生成 release/agent-sidecar-v2.1.0-prebuilt.tar.gz 预编译包（发布用）
+npm run pack:prebuilt   # 生成 release/agent-sidecar-v2.1.1-prebuilt.tar.gz 预编译包（发布用）
 ```
 
 更多子命令：
@@ -103,14 +103,15 @@ node bin/agent-sidecar.mjs --help         # 全部命令与参数
 1. 运行 `npx agent-sidecar install --codex-apply --codex-rules-apply`：
    - 自动备份并写入 `[mcp_servers.agent_sidecar]`（优先 `CODEX_HOME`，其次 `~/.codex/config.toml`）；
    - 以幂等围栏块写入精简静态协作规则（`$CODEX_HOME/AGENTS.md`，保留你原有的其他规则）；若想完全不改写 `AGENTS.md`（保留现有 Maestro 等规则），改用 `install --auto --no-rules` 或 `install --mcp-only`；
-2. 在 Codex 桌面端右侧「新标签页 → 页面」贴入：
+2. 在 Codex 桌面端右侧内置浏览器「新标签页 → 页面」贴入：
 
    ```text
    http://127.0.0.1:3777/?host=codex&follow=1
    ```
 
    即可常驻并自动跟随当前流水线；
-3. 也可以 `npx agent-sidecar open --codex` 一键拉起服务并打开该页面。
+3. 也可由 AI 在 `pipeline_create` 后调用 `workbench_open(conversationId)`：Codex 桌面端若尚无看板在线会返回上述链接并提示用右侧内置浏览器/页面标签打开，不另开外部系统浏览器；
+4. 也可以 `npx agent-sidecar open --codex` 一键拉起服务并打开该页面。
 
 ### 3. DeepSeek Harness（`dsh`）/ Reasonix（作为主 AI 反向调用）
 
@@ -148,12 +149,12 @@ npx agent-sidecar install --dsh   # 打印可直接粘贴的 mcpServers 配置�
 - **不偏向单一模型**：子 Agent 按当前配置路由到本机已接入的官方 CLI 适配器（`reasonix` / `dsh` / `claude` 等）；严禁在 Codex 内再嵌套调 `codex`。
 - **只装 MCP、不改全局规则**：安装时加 `--no-rules` 或使用 `--mcp-only`（等价于 `--auto --no-rules`），即可保留你现有的工作流 / Maestro 等协作规则。
 
-## 🖥️ Codex 智能自动拉起看板（SSE 在线防重）
+## 🖥️ Codex 优先内置右侧浏览器打开看板（SSE 在线防重）
 
 - `pipeline_create` 后，所有宿主都会顺手调用一次 `workbench_open(conversationId)` 绑定当前会话看板；
-- **Codex**（无内置侧边栏）在检测到 0 个看板页面在线（SSE 在线数为 0）时，会自动用系统默认浏览器拉起跟随页 `http://127.0.0.1:3777/?host=codex&follow=1`，自动聚焦该宿主下最新活跃流水线；
-- 已有看板页面在线（SSE 有活跃连接）时**只刷新 / 绑定当前会话，不重复弹窗**；
-- 也可手动 `node bin/agent-sidecar.mjs open --codex` 一键拉起服务并打开跟随页。
+- **Codex 桌面端**若尚无看板在线（SSE 在线数为 0），默认**不再自动弹出外部系统浏览器**，而是返回清晰指引：**优先用 Codex 桌面端右侧内置浏览器/页面标签打开 `http://127.0.0.1:3777/?host=codex&follow=1`**（不要只停留在对话内嵌小窗，也无需另开外部系统浏览器），自动聚焦该宿主下最新活跃流水线；
+- 已有看板页面在线（SSE 有活跃连接）时**只自动同步切换当前会话，不重复打开新页签**；
+- 纯终端无内置浏览器的 Codex CLI 场景可显式传 `openInBrowser: true` 拉起系统默认浏览器；也可手动 `node bin/agent-sidecar.mjs open --codex` 一键拉起服务并打开跟随页。
 
 ## ✨ 核心特性一览
 
@@ -205,7 +206,7 @@ npm install
 npm run typecheck   # TypeScript 严格模式检查
 npm test            # node:test 全量单测
 npm run build       # 构建 dist/index.html、dist/server.mjs、dist/hook.mjs
-npm run pack:prebuilt  # 打包最小运行集：release/agent-sidecar-v2.1.0-prebuilt.tar.gz（发布用）
+npm run pack:prebuilt  # 打包最小运行集：release/agent-sidecar-v2.1.1-prebuilt.tar.gz（发布用）
 npm run doctor      # 本地体检（agent-sidecar doctor）
 npm run web         # 启动 / 复用固定端口单例 Web 工作台
 ```

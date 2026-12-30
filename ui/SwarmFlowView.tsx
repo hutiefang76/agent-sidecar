@@ -39,6 +39,10 @@ import {
   type DagLayoutNode,
   type DagNodeWithV110,
 } from './dag-layout.js';
+import {
+  formatGateCommandLabel,
+  stripGateDurationNoise,
+} from './pipeline-helpers.js';
 
 export type DAGRetryMode = 'resume' | 'retry' | 'report_host';
 
@@ -775,25 +779,42 @@ export function SwarmFlowView({
     const tokenSource = String(
       node.meta?.hostTokenSource ?? pipeline?.primaryHostTokenSource ?? '',
     );
-    const tokenSourceLabel = tokenSource
+    const rawTokenSourceLabel = tokenSource
       ? hostTokenSourceLabel(tokenSource as HostTokenSource)
       : '';
+    // v2.1.1：「未关联」属于空占位口径，无真实估算来源时直接不渲染
+    const tokenSourceLabel =
+      rawTokenSourceLabel && rawTokenSourceLabel !== '未关联'
+        ? rawTokenSourceLabel
+        : '';
     const hostKindText = `宿主：${hostLabel.hostKindName}`;
+    // 标题已包含宿主名（如 `Antigravity 主会话`）时不再堆砌第二遍宿主类型
+    const showHostKindLine =
+      Boolean(hostLabel.hostKindName) &&
+      !hostLabel.sessionName.includes(hostLabel.hostKindName);
     const metaHostTokens = node.meta?.hostTokens;
+    const pipelineHostTokens =
+      (pipeline?.primaryHostMetrics?.inputTokens ?? 0) +
+      (pipeline?.primaryHostMetrics?.outputTokens ?? 0);
+    // v2.1.1：主会话尚未产生真实消耗（<= 0）时完全留空，绝不展示 0 或空占位
     const hostTokens =
-      node.tokens ??
-      (typeof metaHostTokens === 'number'
-        ? metaHostTokens
-        : (pipeline?.primaryHostMetrics?.inputTokens ?? 0) +
-          (pipeline?.primaryHostMetrics?.outputTokens ?? 0));
+      [node.tokens, typeof metaHostTokens === 'number' ? metaHostTokens : undefined, pipelineHostTokens].find(
+        (value): value is number =>
+          typeof value === 'number' && Number.isFinite(value) && value > 0,
+      ) ?? 0;
     const cleanSubtitle = cleanExternalHostSubtitle(node.subtitle);
     // 副标题严格去重：与已展示的会话名 / 宿主类型 / 估算来源重复的片段不再二次渲染
     const extraSubtitle = dedupeDisplaySubtitle(cleanSubtitle, [
       hostLabel.sessionName,
       hostLabel.hostKindName,
-      hostKindText,
+      showHostKindLine ? hostKindText : '',
       tokenSourceLabel,
+      hostTokens > 0 ? `主会话 ${formatTokens(hostTokens)}` : '',
     ]);
+    const activityParts: string[] = [];
+    if (hostTokens > 0) activityParts.push(`主会话 ${formatTokens(hostTokens)}`);
+    if (extraSubtitle) activityParts.push(extraSubtitle);
+    const hostActivityText = activityParts.join(' · ');
     if (activeDensity === 'minimal') {
       return (
         <>
@@ -804,7 +825,9 @@ export function SwarmFlowView({
             </strong>
           </div>
           <div className="dag-node-meta dag-node-meta-minimal">
-            <span>主会话 {formatTokens(Number(hostTokens) || 0)} tok</span>
+            {hostTokens > 0 && (
+              <span>主会话 {formatTokens(hostTokens)}</span>
+            )}
             <span className="dag-minimal-conclusion">
               {hostLabel.hostKindName}
             </span>
@@ -827,21 +850,21 @@ export function SwarmFlowView({
             {hostLabel.sessionName}
           </strong>
         </div>
-        <div className="dag-node-sub">
-          <span className="dag-node-model">{hostKindText}</span>
-          {tokenSourceLabel && (
-            <span className="dag-origin-tag">{tokenSourceLabel}</span>
-          )}
-        </div>
-        <div
-          className="dag-activity-line"
-          title={`主会话 Token：${formatTokens(Number(hostTokens) || 0)}${
-            extraSubtitle ? ` · ${extraSubtitle}` : ''
-          }`}
-        >
-          主会话 Token：{formatTokens(Number(hostTokens) || 0)}
-          {extraSubtitle ? ` · ${extraSubtitle}` : ''}
-        </div>
+        {(showHostKindLine || tokenSourceLabel) && (
+          <div className="dag-node-sub">
+            {showHostKindLine && (
+              <span className="dag-node-model">{hostKindText}</span>
+            )}
+            {tokenSourceLabel && (
+              <span className="dag-origin-tag">{tokenSourceLabel}</span>
+            )}
+          </div>
+        )}
+        {hostActivityText && (
+          <div className="dag-activity-line" title={hostActivityText}>
+            {hostActivityText}
+          </div>
+        )}
       </>
     );
   };
@@ -953,26 +976,34 @@ export function SwarmFlowView({
     const command = String(
       ext.gateCommand ?? node.meta?.command ?? node.title ?? '',
     );
-    const shortCommand =
-      command.length > 36 ? `${command.slice(0, 36)}…` : command;
+    // v2.1.1：长命令行轻量可读化（如 Maven test），完整命令保留在 title 与门禁详情面板
+    const shortCommand = formatGateCommandLabel(command);
     const exitCode = ext.gateExitCode ?? node.meta?.exitCode;
     const metaDuration = ext.gateDurationMs ?? node.meta?.durationMs;
     const durationMs =
       typeof metaDuration === 'number' ? metaDuration : node.durationMs;
     const gateExitText = `exit ${exitCode !== undefined ? String(exitCode) : '—'}`;
     const gateDurationText = formatDurationMs(durationMs);
-    // 副标题严格去重：通过/失败、exit、耗时等已展示文本绝不再重复渲染第二遍
-    const gateSubtitle = dedupeDisplaySubtitle(node.subtitle, [
+    const rawDurationMs =
+      typeof durationMs === 'number' && Number.isFinite(durationMs)
+        ? durationMs
+        : undefined;
+    // 副标题严格去重：通过/失败、exit、耗时等已展示文本绝不再重复渲染第二遍；
+    // v2.1.1：后端子标题里的原始毫秒数（如 148704ms）与卡片中部 2m 28s 重复，彻底剔除
+    const gateSubtitleRaw = dedupeDisplaySubtitle(node.subtitle, [
       gatePassed ? '门禁通过' : '门禁失败',
       gatePassed ? '通过' : '失败',
       gateExitText,
       exitCode !== undefined ? `exit=${exitCode}` : '',
       gateDurationText,
+      rawDurationMs !== undefined ? `${rawDurationMs}ms` : '',
+      rawDurationMs !== undefined ? `${Math.round(rawDurationMs)}ms` : '',
       shortCommand,
       command,
       '0-Token 门禁',
       CANONICAL_STATUS_META[canonicalStatus].label,
     ]);
+    const gateSubtitle = stripGateDurationNoise(gateSubtitleRaw);
     if (activeDensity === 'minimal') {
       return (
         <>
@@ -1052,7 +1083,13 @@ export function SwarmFlowView({
             id: node.id,
           })
         : node.title;
-    const tooltipSubtitle = isVirtualBoss ? VIRTUAL_BOSS_SUBINFO : node.subtitle;
+    const tooltipSubtitle = isVirtualBoss
+      ? VIRTUAL_BOSS_SUBINFO
+      : node.kind === 'external_host'
+        ? cleanExternalHostSubtitle(node.subtitle)
+        : node.kind === 'gate'
+          ? stripGateDurationNoise(node.subtitle)
+          : node.subtitle;
     const retryChain = layoutNode.retryChain;
     const gateChain = layoutNode.gateChain;
     const expandedChainRoot =

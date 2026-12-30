@@ -856,7 +856,7 @@ function formatPluginUpgradeText(
 export function createPinhaofanMcpServer(
   orchestrator: OrchestratorService,
   loadUiHtml: () => string,
-  /** v2.1.0：可选 HTTP 桥句柄（用于查询在线 SSE 看板客户端数，实现 Codex 智能自动拉起防重；缺省按 0 处理） */
+  /** v2.1.1：可选 HTTP 桥句柄（用于查询在线 SSE 看板客户端数，实现 Codex 看板在线防重提示；缺省按 0 处理） */
   httpBridge?: Pick<
     HttpBridgeHandle,
     'getActiveSseClientCount' | 'getLiveSseClientCount'
@@ -912,7 +912,7 @@ export function createPinhaofanMcpServer(
           .boolean()
           .optional()
           .describe(
-            '可选三态：true=总是自动在系统默认浏览器打开固定 Web 工作台 URL；false=绝不拉起浏览器；未传=Codex 环境智能自动（当前无任何看板在线时自动打开 Codex 跟随看板，已有 N 个看板客户端在线时静默推送切换、绝不重复弹新标签页）',
+            '可选三态：true=显式在系统默认浏览器打开固定 Web 工作台 URL（供纯终端 CLI 无内置浏览器场景）；false=绝不拉起浏览器；未传=Codex 环境不自动弹外部浏览器（0 个看板在线时返回 Codex 桌面端右侧内置浏览器打开指引，已有 N 个看板客户端在线时静默同步切换、不重复打开新页签）',
           ),
       },
       _meta: PANE_UI_META,
@@ -935,10 +935,11 @@ export function createPinhaofanMcpServer(
         ? buildPipelineDirectWebUrl(baseWebUrl, targetPipelineId)
         : baseWebUrl;
       const codexFollowUrl = buildHostFollowWebUrl(baseWebUrl, 'codex');
-      // v2.1.0：openInBrowser 三态：
-      // - 显式 true：总是拉起浏览器；显式 false：绝不拉起；
-      // - 未传 undefined：Codex 环境（且不在 Antigravity 环境）智能自动——
-      //   在线 SSE 看板客户端为 0 时自动打开 Codex 跟随看板；已有 N 个在线则静默推送切换、绝不重复弹新标签页。
+      // v2.1.1：openInBrowser 三态：
+      // - 显式 true：拉起外部系统默认浏览器（供纯终端无内置浏览器的 Codex CLI 使用）；
+      // - 显式 false：绝不拉起；
+      // - 未传 undefined：Codex 环境默认不弹外部浏览器，优先引导在 Codex 桌面端右侧内置浏览器/页面标签打开；
+      //   在线 SSE 看板客户端为 0 时返回右侧内置浏览器打开指引；已有 N 个在线则静默同步切换、不重复打开新页签。
       const runtimeHostKind = detectCurrentHostKind();
       const inAntigravityRuntime = runtimeHostKind === 'antigravity';
       const activePipeline = targetPipelineId
@@ -969,28 +970,19 @@ export function createPinhaofanMcpServer(
       let openedInBrowser = false;
       let autoBrowserHint = '';
       if (openInBrowser === true) {
+        // v2.1.1：仅显式 openInBrowser: true 才拉起外部系统默认浏览器（供纯终端无内置浏览器的 Codex CLI 使用）
         openedInBrowser = openInBrowserFn(directWebUrl);
       } else if (openInBrowser === undefined && isCodexContext) {
-        // 自动化单测（node --test 子进程带 NODE_TEST_CONTEXT）避免批量弹出真实浏览器窗口；
-        // 注入 openInDefaultBrowserImpl 时始终走注入实现（单测用 mock 验证，不真正弹窗）；
-        // 测试外真实 Codex 环境始终走 openUrlInDefaultBrowser 真正拉起默认浏览器。
-        const isAutomatedTestEnv = Boolean(process.env.NODE_TEST_CONTEXT);
+        // v2.1.1：Codex 默认不再自动拉起外部系统浏览器，优先引导在 Codex 桌面端右侧内置浏览器/页面标签打开
         if (activeSseClients <= 0) {
-          openedInBrowser = openInDefaultBrowserImpl
-            ? openInDefaultBrowserImpl(codexFollowUrl)
-            : isAutomatedTestEnv
-              ? true
-              : openUrlInDefaultBrowser(codexFollowUrl);
-          autoBrowserHint = openedInBrowser
-            ? '\n已自动在默认浏览器打开 AgentSidecar Codex 跟随看板。'
-            : `\n已尝试自动在默认浏览器打开 AgentSidecar Codex 跟随看板（如未弹出请手动打开：${codexFollowUrl}）。`;
+          autoBrowserHint = `\n请优先使用 Codex 桌面端右侧内置浏览器/页面标签打开 AgentSidecar 看板：${codexFollowUrl}（不要只停留在对话内嵌小窗，也无需另开外部系统浏览器；若当前为纯终端 CLI 无内置浏览器，可传 openInBrowser: true 拉起系统浏览器）`;
         } else {
-          // 已有浏览器或 Codex 右侧分屏在线：静默广播切换让在线看板刷新，绝不重复弹新标签页
+          // 已有浏览器或 Codex 右侧分屏在线：静默广播切换让在线看板刷新，绝不重复打开新标签页
           orchestrator.notifyWorkbenchChange(targetPipelineId);
-          autoBrowserHint = `\n检测到已有 ${activeSseClients} 个看板客户端在线，已自动推送切换，未重复弹窗。`;
+          autoBrowserHint = `\n检测到已有 ${activeSseClients} 个看板客户端在线，已自动同步切换（无需重复打开新页签）。`;
         }
       }
-      const codexHintLine = `Web 工作台直达（Codex 桌面端可贴入右侧「新标签页 → 页面 URL」实现同屏，或直接在浏览器打开）：${directWebUrl}\nCodex 右侧同屏自动跟随链接（自动聚焦 Codex 宿主下最新活跃流水线）：${codexFollowUrl}`;
+      const codexHintLine = `Web 工作台直达（Codex 桌面端请优先贴入右侧内置浏览器「新标签页 → 页面 URL」实现同屏，或直接在浏览器打开）：${directWebUrl}\nCodex 右侧内置浏览器自动跟随链接（自动聚焦 Codex 宿主下最新活跃流水线）：${codexFollowUrl}`;
       const openHintLine = `${
         openInBrowser === true && openedInBrowser
           ? '\n已自动在系统默认浏览器中打开上方 Web 工作台（如未弹出请手动复制链接打开，不影响本面板）。'

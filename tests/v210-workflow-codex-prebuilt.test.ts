@@ -48,16 +48,16 @@ function restoreEnvValue(key: string, value: string | undefined): void {
 
 /* ------------------ 测试 1：版本一致性 ------------------ */
 
-test('1. 版本一致性：src/shared/version.ts、package.json、plugin/plugin.json 均为 2.1.0', () => {
+test('1. 版本一致性：src/shared/version.ts、package.json、plugin/plugin.json 均为 2.1.1', () => {
   const pkg = JSON.parse(
     fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'),
   ) as { version: string };
   const plugin = JSON.parse(
     fs.readFileSync(path.join(ROOT_DIR, 'plugin', 'plugin.json'), 'utf8'),
   ) as { version: string };
-  assert.equal(APP_VERSION, '2.1.0');
-  assert.equal(pkg.version, '2.1.0');
-  assert.equal(plugin.version, '2.1.0');
+  assert.equal(APP_VERSION, '2.1.1');
+  assert.equal(pkg.version, '2.1.1');
+  assert.equal(plugin.version, '2.1.1');
   assert.equal(pkg.version, APP_VERSION);
   assert.equal(plugin.version, APP_VERSION);
 });
@@ -205,7 +205,7 @@ test('4. GET /api/health 返回 sseClients 且不泄露本地路径；getActiveS
     const json0 = JSON.parse(raw0) as Record<string, unknown>;
     assert.equal(json0.ok, true);
     assert.equal(json0.app, 'agent-sidecar');
-    assert.equal(json0.version, '2.1.0');
+    assert.equal(json0.version, '2.1.1');
     assert.equal(typeof json0.sseClients, 'number', 'sseClients 必须是数值');
     assert.equal(json0.sseClients, 0);
     assert.equal('dataDir' in json0, false, '/api/health 不得返回明文 dataDir');
@@ -269,9 +269,9 @@ test('4. GET /api/health 返回 sseClients 且不泄露本地路径；getActiveS
   }
 });
 
-/* ------------------ 测试 5：workbench_open Codex 智能自动拉起 ------------------ */
+/* ------------------ 测试 5：workbench_open Codex 优先内置右侧浏览器策略 ------------------ */
 
-test('5. workbench_open 在 Codex 宿主下：0 SSE 自动拉起、>=1 SSE 跳过、openInBrowser:false 绝不拉起', async () => {
+test('5. workbench_open 在 Codex 宿主下：未传 openInBrowser 不弹外部浏览器（0 SSE 返回右侧内置浏览器指引、>=1 SSE 返回已在线提示），显式 true 才拉起、false 绝不拉起', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sidecar-v210-open-'));
   const savedEnv = {
     CODEX_HOME: process.env.CODEX_HOME,
@@ -311,29 +311,48 @@ test('5. workbench_open 在 Codex 宿主下：0 SSE 自动拉起、>=1 SSE 跳�
     await server.connect(serverTransport);
     await client.connect(clientTransport);
 
-    // 0 SSE 客户端：自动拉起一次 Codex 跟随看板
+    // 0 SSE 客户端且未传 openInBrowser：不拉起外部浏览器，返回 Codex 右侧内置浏览器打开指引
     activeSseClients = 0;
     const res0 = await client.callTool({ name: 'workbench_open', arguments: {} });
-    assert.equal(openedUrls.length, 1, '0 SSE 客户端时应自动触发一次浏览器拉起');
-    assert.match(openedUrls[0], /host=codex/, '应拉起 Codex 跟随看板 URL');
-    assert.match(openedUrls[0], /follow=1/, '应带上 follow=1 自动跟随参数');
+    assert.equal(
+      openedUrls.length,
+      0,
+      'Codex 下未传 openInBrowser 时不得自动拉起外部系统浏览器',
+    );
+    const text0 = extractToolText(res0);
     assert.match(
-      extractToolText(res0),
-      /已自动在默认浏览器打开/,
-      '返回摘要应提示已自动拉起浏览器',
+      text0,
+      /请优先使用 Codex 桌面端右侧内置浏览器\/页面标签打开 AgentSidecar 看板/,
+      '0 SSE 时应返回 Codex 右侧内置浏览器打开指引',
+    );
+    assert.ok(
+      text0.includes('http://127.0.0.1:3777/?host=codex&follow=1'),
+      `指引应包含 Codex 跟随看板地址，实际：${text0}`,
+    );
+    assert.match(
+      text0,
+      /openInBrowser: true/,
+      '指引应说明纯终端 CLI 可显式传 openInBrowser: true 拉起系统浏览器',
+    );
+    assert.ok(
+      !text0.includes('已自动在默认浏览器打开'),
+      '未传 openInBrowser 时返回摘要不应声称已自动拉起浏览器',
     );
 
-    // >= 1 SSE 客户端：跳过拉起，不重复弹窗
+    // >= 1 SSE 客户端且未传 openInBrowser：不拉起，返回已在线并已自动同步切换提示
     activeSseClients = 1;
     const res1 = await client.callTool({ name: 'workbench_open', arguments: {} });
     assert.equal(
       openedUrls.length,
-      1,
-      '已有 SSE 客户端在线时不得重复拉起浏览器',
+      0,
+      '已有 SSE 客户端在线时不得拉起外部浏览器',
     );
     const text1 = extractToolText(res1);
-    assert.match(text1, /已有 1 个看板客户端在线/, '应提示当前在线看板客户端数');
-    assert.match(text1, /未重复弹窗/, '应提示未重复弹窗');
+    assert.match(
+      text1,
+      /检测到已有 1 个看板客户端在线，已自动同步切换（无需重复打开新页签）/,
+      '应提示已有看板客户端在线且已自动同步切换',
+    );
 
     // 显式 openInBrowser: false：即使 0 SSE 也绝不拉起
     activeSseClients = 0;
@@ -343,7 +362,7 @@ test('5. workbench_open 在 Codex 宿主下：0 SSE 自动拉起、>=1 SSE 跳�
     });
     assert.equal(
       openedUrls.length,
-      1,
+      0,
       '显式 openInBrowser:false 时绝不拉起浏览器',
     );
     assert.ok(
@@ -351,13 +370,17 @@ test('5. workbench_open 在 Codex 宿主下：0 SSE 自动拉起、>=1 SSE 跳�
       'openInBrowser:false 返回摘要不应声称已打开浏览器',
     );
 
-    // 显式 openInBrowser: true：总是拉起直达工作台 URL
+    // 显式 openInBrowser: true：才调用 mock opener 拉起外部系统浏览器
     const res3 = await client.callTool({
       name: 'workbench_open',
       arguments: { openInBrowser: true },
     });
-    assert.equal(openedUrls.length, 2, '显式 openInBrowser:true 应触发浏览器拉起');
-    const opened = new URL(openedUrls[1]);
+    assert.equal(
+      openedUrls.length,
+      1,
+      '显式 openInBrowser:true 才应触发外部浏览器拉起',
+    );
+    const opened = new URL(openedUrls[0]);
     assert.equal(opened.hostname, '127.0.0.1');
     assert.match(
       extractToolText(res3),

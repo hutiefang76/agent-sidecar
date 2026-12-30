@@ -533,11 +533,16 @@ export function cleanExternalHostSubtitle(
 ): string {
   if (typeof subtitle !== 'string') return '';
   const cleaned = subtitle
+    // v2.1.1：后端无消耗时的空占位兜底文案（主会话括号提示）直接清空，无真实消耗时绝不渲染
+    .replace(/主会话\s*[（(]\s*\u5c1a\u672a\u8bb0\u5f55\u6d88\u8017\s*[）)]/gi, '')
+    .replace(/\u5c1a\u672a\u8bb0\u5f55\u6d88\u8017/gi, '')
+    .replace(/主会话\s*Token\s*[:：]?\s*0(?![.\d])/gi, '')
     .replace(/主会话\s*Token\s*[:：]?[^·;；\n]*/gi, '')
     .replace(/\s*[·;；|]\s*(?=[·;；|])/g, ' ')
     .replace(/^[\s·;；|,，]+|[\s·;；|,，]+$/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
+  if (!cleaned || /^主会话$/.test(cleaned)) return '';
   return cleaned;
 }
 

@@ -23,10 +23,10 @@ description: 使用 AgentSidecar（agent-sidecar）MCP 工作台按 1%-80% 比�
    - 公示示例：「本次采用 `standard-dev`：涉及 3 个文件，走规划 → 编码 → 测试 → 只读审核闭环。」
    - 启用边界：不抢占用户现有的工作流 / Maestro / 全局规则；仅在用户明确要求使用 AgentSidecar，或进入多文件扫描、批量改码、并行独立审核等可委派任务时启用；纯问答、方案讨论、1~2 文件精准小改不启用。
 2. **创建流水线并打开监控台**：
-   `pipeline_create({ title, cwd, profileId, hostKind: "antigravity", conversationId, conversationTitle })`，随后顺手调用一次 `workbench_open({ pipelineId, conversationId, conversationTitle })`。
+   `pipeline_create({ title, cwd, profileId, hostKind: "antigravity", conversationId, conversationTitle })`（Codex 宿主传 `hostKind: "codex"`），随后顺手调用一次 `workbench_open({ pipelineId, conversationId, conversationTitle })`。
    - 可选档位 `profileId`：`ratio-1`（1% 极致托管）、`ratio-10`（10% 极致省流，默认）、`ratio-20`（20% 省流稳健）、`ratio-30`（30% 核心把关）、`ratio-60`（60% 强模型主力）、`ratio-80`（80% 高难攻坚）、`mix-cheap-exec-strong-review`（便宜执行 + 贵审核混搭）。
    - 运行中可调用 `pipeline_set_profile({ pipelineId, profileId })` 热切换，返回新档位目标占比与 `plan / implement / repair / test / review` 角色映射。
-   - **Codex 智能自动拉起 + SSE 防重**：所有宿主在 `pipeline_create` 后都顺手调用一次 `workbench_open`；Codex 在检测到 0 个看板页面在线（SSE 在线数为 0）时会自动拉起系统默认浏览器打开跟随页（`?host=codex&follow=1`），已有看板页面在线时只绑定 / 刷新当前会话，**不会重复弹窗**。其他无内置侧边栏宿主也可直接打开返回的 Web 链接。
+   - **Codex 优先内置右侧浏览器 + SSE 防重**：所有宿主在 `pipeline_create` 后都顺手调用一次 `workbench_open(conversationId)`；Codex 桌面端在 0 个看板页面在线（SSE 在线数为 0）时不再自动拉起外部系统浏览器，而是返回清晰指引——**优先用 Codex 右侧内置浏览器/页面标签打开 `http://127.0.0.1:3777/?host=codex&follow=1`**（不要只停留在对话内嵌小窗，也无需另开外部系统浏览器）；已有看板页面在线时只自动同步切换当前会话，**不重复打开新页签**。若当前为纯终端 Codex CLI 无内置浏览器，可显式传 `openInBrowser: true` 拉起系统默认浏览器。其他无内置侧边栏宿主也可直接打开返回的 Web 链接。
 3. **派发子 Agent**：
    `agent_spawn({ pipelineId, phase, prompt, roleId?, reasoningEffort?, maxSteps?, skills?, mcpHints?, consecutiveFailures?, conversationId, conversationTitle })`。
    - `phase` 可为 `plan | implement | repair | test | review`；**不传 `roleId` 时按当前档位自动选角**，连续失败达到档位阈值时自动升级路由。

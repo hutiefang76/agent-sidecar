@@ -123,7 +123,7 @@ args = ["<插件目录>/bin/server.mjs", "--host-kind=codex", "--data-dir=<共�
 - 规则围栏块：`<!-- agent-pinhaofan:start --> ... <!-- agent-pinhaofan:end -->`（沿用历史标记以兼容升级，首次追加 / 二次跳过 / 旧块原地更新，块外原有规则 100% 保留）；
 - 重启 Codex 或新开对话，确认 MCP 工具列表中出现 `agent_sidecar` 工具。
 
-Codex 桌面端常驻视图：右侧「新标签页 → 页面」贴入
+Codex 桌面端常驻视图：右侧内置浏览器「新标签页 → 页面」贴入
 
 ```text
 http://127.0.0.1:3777/?host=codex&follow=1
@@ -131,11 +131,12 @@ http://127.0.0.1:3777/?host=codex&follow=1
 
 或直接运行 `npx agent-sidecar open --codex`。
 
-#### Codex 智能自动拉起看板（SSE 在线防重）
+#### Codex 优先内置右侧浏览器打开看板（SSE 在线防重）
 
 - `pipeline_create` 后，所有宿主都会顺手调用一次 `workbench_open(conversationId)` 绑定当前会话看板；
-- Codex 在检测到 0 个看板页面在线（SSE 在线数为 0）时，会自动用系统默认浏览器拉起跟随页 `http://127.0.0.1:3777/?host=codex&follow=1`；
-- 已有看板页面在线（SSE 有活跃连接）时只刷新 / 绑定当前会话，**不重复弹窗**；
+- Codex 桌面端在检测到 0 个看板页面在线（SSE 在线数为 0）时，默认不再自动弹出外部系统浏览器，而是返回指引：优先用 Codex 右侧内置浏览器/页面标签打开 `http://127.0.0.1:3777/?host=codex&follow=1`（不另开外部系统浏览器）；
+- 已有看板页面在线（SSE 有活跃连接）时只自动同步切换当前会话，**不重复打开新页签**；
+- 纯终端无内置浏览器的 Codex CLI 场景可显式传 `openInBrowser: true` 拉起系统默认浏览器；
 - 如不想让主 AI 改写 `$CODEX_HOME/AGENTS.md`，安装时使用 `--no-rules` 或 `--mcp-only`（保留你已有的 Maestro 等协作规则）。
 
 ### 3. Claude Code

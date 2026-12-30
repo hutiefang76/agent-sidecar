@@ -14,7 +14,7 @@
   - `race-compare`：高不确定或多方案对比，多路赛马实现 + 独立审核择优；
   - `audit-only`：只读审查 / 风险与测试缺口排查，不改码。
 - 选定后必须向用户**一句话简短公示**所选谱系与理由（例如：「本次采用 `standard-dev`：规划 → 编码 → 测试 → 只读审核闭环」）。
-- `pipeline_create` 后顺手调用一次 `workbench_open(conversationId)`：Codex 在 0 看板在线时会自动拉起浏览器跟随页；已有看板页面在线（SSE 活跃）时不重复弹窗。
+- `pipeline_create` 后顺手调用一次 `workbench_open(conversationId)`：Codex 桌面端若尚无看板在线，优先用 Codex 右侧内置浏览器/页面标签打开 `http://127.0.0.1:3777/?host=codex&follow=1`（不另开外部系统浏览器）；纯终端 Codex CLI 场景再传 `openInBrowser: true` 拉起系统浏览器；已有看板页面在线（SSE 活跃）时不重复打开新页签、仅自动同步切换。
 
 ## 目标比例 vs 实时比例
 - `ratio-10` 等档位是**目标比例（路由预算策略）**，用于决定各阶段模型路由；面板展示的是**实时比例（统计观测）**。

@@ -57,12 +57,14 @@ import {
 
 import {
   buildPipelineSearchUrl,
+  formatGateCommandLabel,
   formatSessionGroupTitle,
   formatShortSessionId,
   groupPipelinesBySession,
   hasNewerUiVersion,
   isServerVersionNewer,
   parsePipelineIdFromSearch,
+  stripGateDurationNoise,
   stripRedundantHostSessionPrefix,
   type SessionGroup,
 } from './pipeline-helpers.js';
@@ -4136,6 +4138,7 @@ export function App(): React.ReactElement {
       const command = String(
         nodeExt.gateCommand ?? node.meta?.command ?? node.title ?? '',
       );
+      const gateTitle = formatGateCommandLabel(command) || node.title;
       const exitCode = nodeExt.gateExitCode ?? node.meta?.exitCode;
       const metaDuration = nodeExt.gateDurationMs ?? node.meta?.durationMs;
       const durationMs =
@@ -4147,7 +4150,7 @@ export function App(): React.ReactElement {
               0-Token 门禁
             </span>
             <strong className="fail-diag-title" title={command}>
-              {node.title}
+              {gateTitle}
             </strong>
             <span className="spacer" />
             <span className={`badge status-${canonicalStatus}`}>
@@ -4170,7 +4173,7 @@ export function App(): React.ReactElement {
             <span>
               耗时{' '}
               {typeof durationMs === 'number'
-                ? `${Math.round(durationMs)} ms`
+                ? formatGateDurationMs(durationMs)
                 : '—'}
             </span>
             <span>0-Token 确定性门禁</span>
@@ -4205,18 +4208,27 @@ export function App(): React.ReactElement {
         typeof node.meta?.hostTokens === 'number'
           ? node.meta.hostTokens
           : undefined;
-      const primaryHostTokens =
-        node.tokens ??
-        metaHostTokens ??
-        workbenchBilling?.primaryHostTokens ??
+      const rawPrimaryHostTokenCandidates: Array<number | undefined> = [
+        node.tokens,
+        metaHostTokens,
+        workbenchBilling?.primaryHostTokens,
         (activePipeline?.primaryHostMetrics?.inputTokens ?? 0) +
-          (activePipeline?.primaryHostMetrics?.outputTokens ?? 0);
+          (activePipeline?.primaryHostMetrics?.outputTokens ?? 0),
+      ];
+      // v2.1.1：主会话尚未产生真实消耗（<= 0）时完全隐藏 Token 相关展示
+      const primaryHostTokens =
+        rawPrimaryHostTokenCandidates.find(
+          (value): value is number =>
+            typeof value === 'number' && Number.isFinite(value) && value > 0,
+        ) ?? 0;
       const sessionTotalRaw =
         typeof workbenchBilling?.sessionTotalHostTokens === 'number'
           ? workbenchBilling.sessionTotalHostTokens
           : activePipeline?.primaryHostSessionTotalTokens;
       const sessionTotalHostTokens =
         typeof sessionTotalRaw === 'number' &&
+        Number.isFinite(sessionTotalRaw) &&
+        sessionTotalRaw > 0 &&
         sessionTotalRaw !== primaryHostTokens
           ? sessionTotalRaw
           : undefined;
@@ -4226,19 +4238,32 @@ export function App(): React.ReactElement {
           workbenchBilling?.hostTokenSource ??
           '',
       );
+      const rawTokenSourceLabel = tokenSource
+        ? hostTokenSourceLabel(tokenSource as HostTokenSource)
+        : '';
+      // v2.1.1：「未关联」属于空占位口径，不渲染「估算来源 / 未关联」空卡片
+      const tokenSourceDisplay =
+        rawTokenSourceLabel && rawTokenSourceLabel !== '未关联'
+          ? rawTokenSourceLabel
+          : '';
       const cleanSubtitle = cleanExternalHostSubtitle(node.subtitle);
       // 副标题严格去重：与已展示的宿主类型 / 会话标题 / Token / 估算来源重复的信息不再二次渲染
       const cleanSubtitleExtra = dedupeDisplaySubtitle(cleanSubtitle, [
         hostLabel.sessionName,
         hostLabel.hostKindName,
-        `主会话 Token ${formatTokens(primaryHostTokens)}`,
+        primaryHostTokens > 0
+          ? `主会话 Token ${formatTokens(primaryHostTokens)}`
+          : '',
+        primaryHostTokens > 0
+          ? `主会话 ${formatTokens(primaryHostTokens)}`
+          : '',
         sessionTotalHostTokens !== undefined
           ? `全会话参考 Token：${sessionTotalHostTokens}`
           : '',
         sessionTotalHostTokens !== undefined
           ? `全会话参考 Token：${formatTokens(sessionTotalHostTokens)}`
           : '',
-        tokenSource ? hostTokenSourceLabel(tokenSource as HostTokenSource) : '',
+        tokenSourceDisplay,
       ]);
       return (
         <div className="fail-diag-card node-info-card host-card">
@@ -4263,12 +4288,14 @@ export function App(): React.ReactElement {
                 {hostLabel.sessionName}
               </strong>
             </div>
-            <div className="host-meta-item">
-              <span className="host-meta-label">主会话 Token</span>
-              <strong className="host-meta-value">
-                {formatTokens(primaryHostTokens)}
-              </strong>
-            </div>
+            {primaryHostTokens > 0 && (
+              <div className="host-meta-item">
+                <span className="host-meta-label">主会话 Token</span>
+                <strong className="host-meta-value">
+                  {formatTokens(primaryHostTokens)}
+                </strong>
+              </div>
+            )}
             {sessionTotalHostTokens !== undefined && (
               <div className="host-meta-item">
                 <span className="host-meta-label">全会话参考 Token</span>
@@ -4277,12 +4304,12 @@ export function App(): React.ReactElement {
                 </strong>
               </div>
             )}
-            <div className="host-meta-item">
-              <span className="host-meta-label">估算来源</span>
-              <strong className="host-meta-value">
-                {hostTokenSourceLabel(tokenSource as HostTokenSource)}
-              </strong>
-            </div>
+            {tokenSourceDisplay && (
+              <div className="host-meta-item">
+                <span className="host-meta-label">估算来源</span>
+                <strong className="host-meta-value">{tokenSourceDisplay}</strong>
+              </div>
+            )}
           </div>
           {cleanSubtitleExtra && (
             <div className="fail-diag-reason" title={cleanSubtitleExtra}>
@@ -5171,31 +5198,16 @@ export function App(): React.ReactElement {
   };
 
   /**
-   * v1.1.0 外部主会话专属概览面板：
+   * v1.1.0 外部主节点专属概览面板：
    * 选中 external_host 时只展示主会话概览卡片 + 快速切换到本流水线的状态 / 测评标签，
    * 绝不把其他子 Agent 的工具日志流与输入框错贴在外部主卡片下面；
    * v1.3.0：移除混入其他历史的外部会话 Tab，统一改跳 AgentSidecar 总控。
    */
   const renderExternalHostPane = () => {
-    const hostKindForHint = String(
-      selectedDagNode?.meta?.hostKind ??
-        selectedNodeExt?.harness ??
-        activePipeline?.hostKind ??
-        '',
-    ).trim();
-    const hostKindName = formatExternalHostLabel({
-      hostKind: hostKindForHint,
-    }).hostKindName;
     return (
       <div className="stream-pane external-host-pane">
         {renderSelectedNodeCard()}
-        <div className="external-host-boundary" role="note">
-          外部主 Agent 运行在宿主 {hostKindName} 中，如需与其对话请返回原宿主对话窗口。
-        </div>
         <div className="host-quick-actions">
-          <span className="host-quick-hint">
-            外部主会话专属概览（不含子 Agent 工具日志流与输入框）
-          </span>
           <span className="spacer" />
           <button
             type="button"
@@ -5555,21 +5567,36 @@ export function App(): React.ReactElement {
                     '',
                 ),
               }).sessionName
-            : selectedDagNode.title;
+            : selectedDagNode.kind === 'gate'
+              ? formatGateCommandLabel(
+                  String(
+                    nodeExt.gateCommand ??
+                      selectedDagNode.meta?.command ??
+                      selectedDagNode.title ??
+                      '',
+                  ),
+                ) || selectedDagNode.title
+              : selectedDagNode.title;
       const selectedCanonicalStatus = normalizeNodeStatus(
         nodeExt.canonicalStatus ?? selectedDagNode.status,
       );
       const rawIdentitySubtitle =
         selectedDagNode.kind === 'external_host'
           ? cleanExternalHostSubtitle(selectedDagNode.subtitle)
-          : isVirtualBossIdentity
-            ? '当前由外部主直接委派，发送消息即可激活项目经理-Max 接管协调'
-            : selectedDagNode.subtitle;
+          : selectedDagNode.kind === 'gate'
+            ? stripGateDurationNoise(selectedDagNode.subtitle)
+            : isVirtualBossIdentity
+              ? '当前由外部主直接委派，发送消息即可激活项目经理-Max 接管协调'
+              : selectedDagNode.subtitle;
       // 副标题严格去重：与身份标题重复的副标题不再二次渲染
       const identitySubtitle = dedupeDisplaySubtitle(rawIdentitySubtitle, [
         identityTitle,
         selectedDagNode.kind === 'internal_boss' ? '项目经理' : '',
         selectedDagNode.kind === 'internal_boss' ? '内部主 Agent' : '',
+        selectedDagNode.kind === 'gate' ? '门禁通过' : '',
+        selectedDagNode.kind === 'gate' ? '门禁失败' : '',
+        selectedDagNode.kind === 'gate' ? '通过' : '',
+        selectedDagNode.kind === 'gate' ? '失败' : '',
       ]);
       const gateVerdictPassed =
         selectedDagNode.kind === 'gate'
@@ -5920,9 +5947,11 @@ export function App(): React.ReactElement {
                     aria-hidden="true"
                   />
                   <span className="agent-rail-name">{hostLabel.sessionName}</span>
-                  <span className="agent-rail-tokens">
-                    {formatTokens(hostTokens)}
-                  </span>
+                  {hostTokens > 0 && (
+                    <span className="agent-rail-tokens">
+                      {formatTokens(hostTokens)}
+                    </span>
+                  )}
                 </span>
                 <span className="agent-rail-sub">
                   外部宿主 · {hostLabel.hostKindName} ·{' '}
@@ -6049,7 +6078,12 @@ export function App(): React.ReactElement {
                     ? Boolean(node.meta.passed)
                     : canonical === 'completed';
               const gateVerdictLabel = gatePassed ? '门禁通过' : '门禁失败';
-              const nodeLabel = `门禁：${node.title}`;
+              const gateRailCommand = String(
+                nodeExt.gateCommand ?? node.meta?.command ?? node.title ?? '',
+              );
+              const nodeLabel = `门禁：${
+                formatGateCommandLabel(gateRailCommand) || node.title
+              }`;
               return (
                 <button
                   key={node.id}
