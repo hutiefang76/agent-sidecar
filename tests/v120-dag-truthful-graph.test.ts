@@ -148,18 +148,18 @@ function assertOnlyFixedKinds(nodes: Array<{ kind: string }>, label: string): vo
   }
 }
 
-/* ------------------ 测试 1：版本号统一 2.1.1 ------------------ */
+/* ------------------ 测试 1：版本号统一 2.2.0 ------------------ */
 
-test('1. APP_VERSION === 2.1.1 且与 package.json、plugin/plugin.json 一致', () => {
+test('1. APP_VERSION === 2.2.0 且与 package.json、plugin/plugin.json 一致', () => {
   const pkg = JSON.parse(
     fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
   ) as { version: string };
   const plugin = JSON.parse(
     fs.readFileSync(new URL('../plugin/plugin.json', import.meta.url), 'utf8'),
   ) as { version: string };
-  assert.equal(APP_VERSION, '2.1.1');
-  assert.equal(pkg.version, '2.1.1');
-  assert.equal(plugin.version, '2.1.1');
+  assert.equal(APP_VERSION, '2.2.0');
+  assert.equal(pkg.version, '2.2.0');
+  assert.equal(plugin.version, '2.2.0');
 });
 
 /* ------------------ 测试 2：固定 4 类节点 + 恒存 internal_boss 虚拟中枢 ------------------ */
@@ -324,7 +324,7 @@ test('3. 零猜测：5 秒内连续创建 2 个无 parentAgentIds/无 taskGroup 
 
 /* ------------------ 测试 4：真实关系连线（赛马 / 审核 / 打回 / 门禁 targetAgentIds） ------------------ */
 
-test('4. 真实关系连线：同 taskGroup → 赛马；显式 parentAgentIds + review → 审核；打回 → 打回；门禁 targetAgentIds → 交接，未声明目标挂 internal_boss 分工', async () => {
+test('4. 真实关系连线：同 taskGroup → 赛马；显式 parentAgentIds + review → 审核；打回 → 打回；门禁 targetAgentIds → 验证，未声明目标挂 internal_boss（保留 assign 语义但标签为验证）', async () => {
   const pipeline = makePipeline({
     id: 'pf-v120-relations',
     status: 'completed',
@@ -459,7 +459,7 @@ test('4. 真实关系连线：同 taskGroup → 赛马；显式 parentAgentIds +
       );
       assert.ok(edge, `${targetId} → ${gateNodeId} 必须存在真实门禁连线`);
       assert.equal(edge?.canonicalKind, 'handoff');
-      assert.equal(edge?.label, '交接');
+      assert.equal(edge?.label, '验证');
     }
     assert.ok(
       !dagWithTargets.edges.some(
@@ -471,7 +471,7 @@ test('4. 真实关系连线：同 taskGroup → 赛马；显式 parentAgentIds +
     assert.equal(gateNode?.canonicalStatus, 'completed');
     assert.equal(gateNode?.gatePassed, true);
 
-    // 不传 targetAgentIds 的门禁：统一挂 internal_boss → gate（分工），绝不按时间猜挂到任意 Agent
+    // 不传 targetAgentIds 的门禁：统一挂 internal_boss → gate（保留 assign 语义，标签仍为「验证」），绝不按时间猜挂到任意 Agent
     const gateNoTargets = await orch.runGate({
       pipelineId: gatePipeline.id,
       name: '无目标门禁',
@@ -487,7 +487,7 @@ test('4. 真实关系连线：同 taskGroup → 赛马；显式 parentAgentIds +
     assert.equal(noTargetInbound.length, 1);
     assert.equal(noTargetInbound[0].from, 'boss:internal');
     assert.equal(noTargetInbound[0].canonicalKind, 'assign');
-    assert.equal(noTargetInbound[0].label, '分工');
+    assert.equal(noTargetInbound[0].label, '验证');
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
@@ -589,9 +589,9 @@ test('5. 结论与状态分离：VERDICT: REJECT 自动落盘 reviewVerdict=reje
           e.from === reviewAgent!.id &&
           e.to === gateNodeId &&
           e.canonicalKind === 'handoff' &&
-          e.label === '交接',
+          e.label === '验证',
       ),
-      '门禁失败时 targetAgentIds 真实连线仍为交接边',
+      '门禁失败时 targetAgentIds 真实连线仍为验证边',
     );
 
     // 失败上报：不生成 report_host / report_boss 假节点，而是 reportedTo + report 回连边

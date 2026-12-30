@@ -7,6 +7,7 @@ import type {
   DagEdge,
   DagEdgeKind,
   DagNode,
+  GateKind,
   PipelineGraph,
   PipelinePhase,
   PipelineRecord,
@@ -14,6 +15,7 @@ import type {
 } from '../shared/types.js';
 import {
   CANONICAL_EDGE_META,
+  inferGateKind,
   normalizeNodeStatus,
 } from '../shared/types.js';
 import { isUuidLike } from './host-probe.js';
@@ -53,6 +55,8 @@ const VIRTUAL_BOSS_SUBTITLE = '0 Token · 待激活';
 interface GateHistoryLike {
   id: string;
   command: string;
+  /** v2.2.0：门禁分层（历史记录可能缺省，缺省时按命令推断） */
+  kind?: GateKind;
   passed: boolean;
   exitCode: number;
   durationMs: number;
@@ -233,14 +237,18 @@ export function buildPipelineDag(
     edgeKeys.add(id);
     const canonicalKind =
       options?.canonicalKind ?? 'assign';
+    const isGateTarget = to.startsWith('gate:');
     edges.push({
       id,
       from,
       to,
       kind,
       canonicalKind,
-      // 边标签严格取自唯一连线枚举元数据，禁止生成任意随意文案
-      label: CANONICAL_EDGE_META[canonicalKind].label,
+      // v2.2.0：指向门禁节点的连线统一标注「验证」，避免与 AI 角色间「交接」混淆；
+      // 其余边仍严格取自唯一连线枚举元数据，禁止生成任意随意文案。
+      label: isGateTarget
+        ? '验证'
+        : CANONICAL_EDGE_META[canonicalKind].label,
       emphasis: options?.emphasis ?? defaultEdgeEmphasis(kind),
     });
   };
@@ -492,6 +500,11 @@ export function buildPipelineDag(
               : undefined;
           return {
             ...entry,
+            ...(entry.kind
+              ? {}
+              : fullGate?.kind
+                ? { kind: fullGate.kind }
+                : {}),
             ...(fullOutput
               ? { outputTail: fullOutput }
               : entry.outputSnippet
@@ -507,6 +520,7 @@ export function buildPipelineDag(
       : (pipeline.gates ?? []).map((gate) => ({
           id: gate.id,
           command: gate.command,
+          ...(gate.kind ? { kind: gate.kind } : {}),
           passed: gate.passed,
           exitCode: gate.exitCode,
           durationMs: gate.durationMs,
@@ -520,6 +534,7 @@ export function buildPipelineDag(
 
   for (const gate of gateEntries) {
     const command = (gate.command ?? '').trim();
+    const gateKind = inferGateKind('', command, gate.kind);
     const shortCommand =
       command.length > 46 ? `${command.slice(0, 46)}…` : command || 'gate';
     registerNode({
@@ -531,6 +546,7 @@ export function buildPipelineDag(
       status: 'completed',
       canonicalStatus: 'completed',
       gatePassed: gate.passed,
+      gateKind,
       ...(typeof gate.outputTail === 'string' && gate.outputTail.trim()
         ? { gateOutputTail: gate.outputTail }
         : {}),
@@ -542,6 +558,7 @@ export function buildPipelineDag(
       meta: {
         gateId: gate.id,
         command,
+        gateKind,
         passed: gate.passed,
         exitCode: gate.exitCode,
         durationMs: gate.durationMs,

@@ -158,18 +158,18 @@ function makePipeline(
   return { ...base, ...overrides } as PipelineRecord;
 }
 
-/* ------------------ 测试 1：版本号统一 2.1.1 ------------------ */
+/* ------------------ 测试 1：版本号统一 2.2.0 ------------------ */
 
-test('1. APP_VERSION === 2.1.1 且与 package.json、plugin/plugin.json 一致', () => {
+test('1. APP_VERSION === 2.2.0 且与 package.json、plugin/plugin.json 一致', () => {
   const pkg = JSON.parse(
     fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
   ) as { version: string };
   const plugin = JSON.parse(
     fs.readFileSync(new URL('../plugin/plugin.json', import.meta.url), 'utf8'),
   ) as { version: string };
-  assert.equal(APP_VERSION, '2.1.1');
-  assert.equal(pkg.version, '2.1.1');
-  assert.equal(plugin.version, '2.1.1');
+  assert.equal(APP_VERSION, '2.2.0');
+  assert.equal(pkg.version, '2.2.0');
+  assert.equal(plugin.version, '2.2.0');
 });
 
 /* ------------------ 测试 2：Reasonix 步数上限 + 长总结不混入错误 ------------------ */
@@ -771,12 +771,12 @@ test('6. buildPipelineDag：固定 4 类节点（external_host / internal_boss /
     '同一时间窗内同阶段节点之间绝不按时间窗口猜测并行连线',
   );
 
-  // 无 targetAgentIds 的旧门禁：挂 internal_boss（分工），绝不按时间戳猜挂到任意 Agent
+  // 无 targetAgentIds 的旧门禁：挂 internal_boss（保留 assign 语义，边标签统一为「验证」），绝不按时间戳猜挂到任意 Agent
   const gateEdges = incoming('gate:gate-legacy-1');
   assert.equal(gateEdges.length, 1);
   assert.equal(gateEdges[0].from, 'boss:internal');
   assert.equal(gateEdges[0].canonicalKind, 'assign');
-  assert.equal(gateEdges[0].label, '分工');
+  assert.equal(gateEdges[0].label, '验证');
 
   // ---- 场景 B：0% 外置启动 + 内部老大 needs_host_review → 真实 boss 节点标记 reportedTo + report 回连边 ----
   const iso = at(200000);

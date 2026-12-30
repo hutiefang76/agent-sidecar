@@ -10118,3 +10118,113 @@ body.is-resizing .unified-detail {
     font-size: 10px;
   }
 }
+
+/* ------------------------------ v2.2.0 门禁分层徽标 ------------------------------ */
+/* build=构建检查（温和灰蓝） / regression=历史回归（清爽绿青） / functional=功能验收（醒目紫靛） / check=常规检查（低调中性灰） */
+.gate-kind-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+.gate-kind-badge.gate-kind-build {
+  color: #3b6ea5;
+  border-color: color-mix(in srgb, #3b6ea5 36%, var(--border-subtle));
+  background: color-mix(in srgb, #3b6ea5 10%, var(--bg-primary));
+  font-weight: 600;
+}
+
+.gate-kind-badge.gate-kind-regression {
+  color: #0f766e;
+  border-color: color-mix(in srgb, #0f766e 38%, var(--border-subtle));
+  background: color-mix(in srgb, #0f766e 10%, var(--bg-primary));
+  font-weight: 600;
+}
+
+.gate-kind-badge.gate-kind-functional {
+  color: #6d28d9;
+  border-color: color-mix(in srgb, #6d28d9 44%, var(--border-subtle));
+  background: color-mix(in srgb, #6d28d9 12%, var(--bg-primary));
+  font-weight: 700;
+}
+
+.gate-kind-badge.gate-kind-check {
+  color: var(--text-secondary);
+  border-color: var(--border-subtle);
+  background: var(--bg-tertiary);
+  font-weight: 600;
+}
+
+.dag-node-head .gate-kind-badge {
+  padding: 0 5px;
+  font-size: 9px;
+}
+
+.dag-node-title-row .gate-kind-badge {
+  padding: 0 5px;
+  font-size: 8.5px;
+}
+
+.gate-detail-metric .gate-kind-badge {
+  font-size: 10px;
+  align-self: flex-start;
+}
+
+.dag-edge-label.dag-edge-label-gate-verify {
+  border-color: color-mix(in srgb, #0f766e 48%, var(--border-subtle));
+  color: #0f766e;
+  background: color-mix(in srgb, #0f766e 8%, var(--bg-primary));
+  font-weight: 600;
+}
+
+/* ------------------------------ v2.2.0 缺历史回归 / 功能验收的柔和琥珀提示 ------------------------------ */
+.gate-coverage-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 5px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--accent-warning) 70%, var(--text-primary));
+  background: color-mix(in srgb, var(--accent-warning) 8%, var(--bg-primary));
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--accent-warning) 24%, var(--border-subtle));
+}
+
+.gate-coverage-notice-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent-warning) 78%, transparent);
+}
+
+.gate-coverage-notice-text {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.gate-coverage-hint {
+  margin-bottom: 5px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid
+    color-mix(in srgb, var(--accent-warning) 26%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-warning) 7%, var(--bg-primary));
+  color: color-mix(in srgb, var(--accent-warning) 72%, var(--text-primary));
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}

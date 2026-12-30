@@ -3,6 +3,54 @@
 /** 前瞻性遥测数据结构版本（v2：故障根因分类 / 跨宿主聚合 / 缓存命中与首事件耗时） */
 export const TELEMETRY_SCHEMA_VERSION = 2;
 
+/* ------------------ v2.2.0 门禁分层模型（防伪门禁） ------------------ */
+
+/**
+ * 0-Token 门禁分层：
+ * - build：构建/编译/类型/静态检查（如 tsc / npm run build / mvn compile / lint）
+ * - regression：历史回归单测（如 npm test / mvn test / pytest / vitest）
+ * - functional：功能/端到端/集成/冒烟/实机验收（如 e2e / playwright / acceptance）
+ * - check：其余基础只读检查（如 git status / git diff / ls）
+ */
+export type GateKind = 'build' | 'regression' | 'functional' | 'check';
+
+export const GATE_KINDS: readonly GateKind[] = [
+  'build',
+  'regression',
+  'functional',
+  'check',
+] as const;
+
+const GATE_FUNCTIONAL_PATTERN =
+  /(e2e|playwright|cypress|ego-browser|acceptance|smoke|integration|functional|功能|实机|验收)/i;
+const GATE_REGRESSION_PATTERN =
+  /(npm\s+(run\s+)?test|pnpm\s+(run\s+)?test|yarn\s+(run\s+)?test|vitest|jest|pytest|mvn\s+.*test|gradle\s+test|go\s+test|cargo\s+test|node\s+.*--test|unit[-_]?test|regression|回归|单测|测试)/i;
+const GATE_BUILD_PATTERN =
+  /(tsc|typecheck|type-check|build|compile|lint|eslint|prettier|fmt|checkstyle|构建|编译)/i;
+
+/**
+ * 推断门禁分层（纯函数，前后端共享）：
+ * 1. 显式传入合法 explicit 时优先使用；
+ * 2. 功能/端到端/集成/冒烟/验收关键词 → functional；
+ * 3. 单测/回归关键词 → regression；
+ * 4. 构建/编译/类型/静态检查关键词 → build；
+ * 5. 其余（git status / ls 等）→ check。
+ */
+export function inferGateKind(
+  name: string,
+  command: string,
+  explicit?: GateKind,
+): GateKind {
+  if (explicit && (GATE_KINDS as readonly string[]).includes(explicit)) {
+    return explicit;
+  }
+  const text = `${name ?? ''}\n${command ?? ''}`.toLowerCase();
+  if (GATE_FUNCTIONAL_PATTERN.test(text)) return 'functional';
+  if (GATE_REGRESSION_PATTERN.test(text)) return 'regression';
+  if (GATE_BUILD_PATTERN.test(text)) return 'build';
+  return 'check';
+}
+
 /** 故障根因结构化分类（跨宿主统一口径） */
 export type ErrorCategory =
   | 'auth'
@@ -358,6 +406,8 @@ export interface DagNode {
   reviewReason?: string;
   /** v1.2.0：门禁结论（与 canonicalStatus 进程状态严格分离） */
   gatePassed?: boolean;
+  /** v2.2.0：门禁分层（build / regression / functional / check） */
+  gateKind?: GateKind;
   /** v1.3.0：门禁输出尾日志（直出失败原因） */
   gateOutputTail?: string;
   /** v1.3.0：门禁执行的命令 */
@@ -650,6 +700,8 @@ export interface GateCheckResult {
   id: string;
   name: string;
   command: string;
+  /** v2.2.0：门禁分层（build / regression / functional / check），未显式传入时由名称与命令推断 */
+  kind?: GateKind;
   passed: boolean;
   exitCode: number;
   durationMs: number;
@@ -658,6 +710,9 @@ export interface GateCheckResult {
   /** v1.2.0：显式声明该门禁检查哪些 Agent 的产出（用于在 DAG 中建立真实连线） */
   targetAgentIds?: string[];
 }
+
+/** v2.2.0：门禁记录类型别名（与 GateCheckResult 同构，便于外部按 GateRunRecord 引用） */
+export type GateRunRecord = GateCheckResult;
 
 export interface PipelineRecord {
   id: string;
@@ -696,6 +751,8 @@ export interface PipelineRecord {
   gateHistory?: Array<{
     id: string;
     command: string;
+    /** v2.2.0：门禁分层（构建 / 历史回归 / 功能验收 / 基础检查） */
+    kind?: GateKind;
     passed: boolean;
     exitCode: number;
     durationMs: number;

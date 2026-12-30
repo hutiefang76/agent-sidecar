@@ -56,6 +56,7 @@ import {
 } from './dag-layout.js';
 
 import {
+  GATE_KIND_META,
   buildPipelineSearchUrl,
   formatGateCommandLabel,
   formatSessionGroupTitle,
@@ -63,7 +64,9 @@ import {
   groupPipelinesBySession,
   hasNewerUiVersion,
   isServerVersionNewer,
+  needsGateVerificationNotice,
   parsePipelineIdFromSearch,
+  resolveGateKind,
   stripGateDurationNoise,
   stripRedundantHostSessionPrefix,
   type SessionGroup,
@@ -971,6 +974,21 @@ function formatGateDurationMs(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '—';
   if (ms < 1000) return `${Math.round(ms)} ms`;
   return `${(ms / 1000).toFixed(2)} s`;
+}
+
+/** v2.2.0：解析门禁节点分层（优先 node.gateKind / meta.gateKind，历史数据按标题 / 命令轻量推断） */
+function resolveGateKindForNode(node: DagNode, command?: string) {
+  const ext = node as DagNodeWithV110;
+  const resolvedCommand =
+    command ??
+    String(ext.gateCommand ?? node.meta?.command ?? node.title ?? '');
+  return resolveGateKind({
+    gateKind: ext.gateKind ?? node.meta?.gateKind,
+    kind: node.meta?.kind,
+    name: node.title,
+    command: resolvedCommand,
+    title: node.title,
+  });
 }
 
 /**
@@ -3061,6 +3079,70 @@ export function App(): React.ReactElement {
     [snap?.events, activePipelineId],
   );
 
+  /**
+   * v2.2.0：当前流水线全部门禁记录的轻量覆盖视图（gateHistory 优先，老流水线回退 gates）。
+   * 每条记录保留后端 kind（新字段）并交由 resolveGateKind 做历史数据兼容推断。
+   */
+  const gateCoverageGates = useMemo(() => {
+    if (!activePipeline) return [];
+    const gates = activePipeline.gates ?? [];
+    const history = activePipeline.gateHistory ?? [];
+    const fullById = new Map(gates.map((gate) => [gate.id, gate]));
+    type GateKindCarrier = {
+      kind?: unknown;
+      gateKind?: unknown;
+      name?: unknown;
+    };
+    const extractKind = (
+      ...sources: Array<GateKindCarrier | undefined>
+    ): unknown => {
+      for (const source of sources) {
+        if (!source) continue;
+        const raw = source.kind ?? source.gateKind;
+        if (raw !== undefined && raw !== null && raw !== '') return raw;
+      }
+      return undefined;
+    };
+    if (history.length > 0) {
+      return history.map((entry) => {
+        const full = fullById.get(entry.id);
+        const carrier = entry as unknown as GateKindCarrier;
+        const fullCarrier = full as unknown as GateKindCarrier | undefined;
+        return {
+          passed: Boolean(entry.passed),
+          name:
+            (typeof carrier.name === 'string' ? carrier.name : '') ||
+            full?.name ||
+            '',
+          command: String(entry.command ?? full?.command ?? ''),
+          kind: extractKind(carrier, fullCarrier),
+          gateKind: carrier.gateKind,
+        };
+      });
+    }
+    return gates.map((gate) => {
+      const carrier = gate as unknown as GateKindCarrier;
+      return {
+        passed: Boolean(gate.passed),
+        name: gate.name ?? '',
+        command: gate.command ?? '',
+        kind: extractKind(carrier),
+        gateKind: carrier.gateKind,
+      };
+    });
+  }, [activePipeline]);
+
+  /** v2.2.0：有代码改动但只通过构建/基础检查（无任何通过的 regression / functional 门禁）时的温和提醒 */
+  const showGateCoverageNotice = useMemo(() => {
+    const codeChangeAgents = pipelineAgents.filter(
+      (agent) => (agent as AgentRunWithV110).isInternalBoss !== true,
+    );
+    return needsGateVerificationNotice({
+      gates: gateCoverageGates,
+      agents: codeChangeAgents,
+    });
+  }, [gateCoverageGates, pipelineAgents]);
+
   const supervisorAlerts = snap?.supervisorAlerts ?? [];
   const supervisorAlertsKey = supervisorAlerts.join('|');
 
@@ -3879,14 +3961,37 @@ export function App(): React.ReactElement {
       {activePipeline && activePipeline.gates.length > 0 && (
         <div className="panel-section">
           <div className="panel-section-title">确定性门禁 (0-Token)</div>
-          {activePipeline.gates.slice(-5).map((g) => (
-            <div key={g.id} className="file-row" title={g.command}>
-              <span className={`badge ${g.passed ? 'cheap' : 'over'}`}>
-                {g.passed ? 'PASS' : 'FAIL'}
-              </span>
-              <span>{g.name}</span>
+          {showGateCoverageNotice && (
+            <div className="gate-coverage-hint" role="status">
+              仅通过构建/基础检查，尚未验证历史回归与新功能
             </div>
-          ))}
+          )}
+          {activePipeline.gates.slice(-5).map((g) => {
+            const gateCarrier = g as unknown as {
+              kind?: unknown;
+              gateKind?: unknown;
+            };
+            const gateKind = resolveGateKind({
+              gateKind: gateCarrier.gateKind ?? gateCarrier.kind,
+              name: g.name,
+              command: g.command,
+            });
+            const gateKindMeta = GATE_KIND_META[gateKind];
+            return (
+              <div key={g.id} className="file-row" title={g.command}>
+                <span className={`badge ${g.passed ? 'cheap' : 'over'}`}>
+                  {g.passed ? 'PASS' : 'FAIL'}
+                </span>
+                <span
+                  className={`gate-kind-badge gate-kind-${gateKind}`}
+                  title={`${gateKindMeta.label}：${gateKindMeta.description}`}
+                >
+                  {gateKindMeta.label}
+                </span>
+                <span>{g.name}</span>
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -4139,6 +4244,8 @@ export function App(): React.ReactElement {
         nodeExt.gateCommand ?? node.meta?.command ?? node.title ?? '',
       );
       const gateTitle = formatGateCommandLabel(command) || node.title;
+      const gateKind = resolveGateKindForNode(node, command);
+      const gateKindMeta = GATE_KIND_META[gateKind];
       const exitCode = nodeExt.gateExitCode ?? node.meta?.exitCode;
       const metaDuration = nodeExt.gateDurationMs ?? node.meta?.durationMs;
       const durationMs =
@@ -4146,8 +4253,11 @@ export function App(): React.ReactElement {
       return (
         <div className="fail-diag-card node-info-card gate-card">
           <div className="fail-diag-head">
-            <span className={`fail-diag-cat ${passed ? 'ok' : 'danger'}`}>
-              0-Token 门禁
+            <span
+              className={`fail-diag-cat gate-kind-badge gate-kind-${gateKind}`}
+              title={`${gateKindMeta.label}：${gateKindMeta.description}`}
+            >
+              {gateKindMeta.label}
             </span>
             <strong className="fail-diag-title" title={command}>
               {gateTitle}
@@ -4176,7 +4286,7 @@ export function App(): React.ReactElement {
                 ? formatGateDurationMs(durationMs)
                 : '—'}
             </span>
-            <span>0-Token 确定性门禁</span>
+            <span>{gateKindMeta.label} · 0-Token 确定性门禁</span>
           </div>
         </div>
       );
@@ -4939,6 +5049,15 @@ export function App(): React.ReactElement {
     const selected =
       list.find((a) => `${a.id}#${a.index}` === gateAttemptKey) ??
       list[list.length - 1]!;
+    const selectedGateKind = resolveGateKind({
+      gateKind:
+        selected.kind ?? nodeExt.gateKind ?? node.meta?.gateKind,
+      kind: node.meta?.kind,
+      name: selected.name ?? gateName,
+      command: selected.command || gateCommand,
+      title: node.title,
+    });
+    const selectedGateKindMeta = GATE_KIND_META[selectedGateKind];
     const targetAgents = selected.targetAgentIds
       .map((id) => pipelineAgents.find((a) => a.id === id))
       .filter((a): a is AgentRunRecord => Boolean(a));
@@ -4982,6 +5101,15 @@ export function App(): React.ReactElement {
               </code>
             </div>
             <div className="gate-detail-grid">
+              <div className="gate-detail-metric">
+                <span>门禁层级</span>
+                <span
+                  className={`gate-kind-badge gate-kind-${selectedGateKind}`}
+                  title={`${selectedGateKindMeta.label}：${selectedGateKindMeta.description}`}
+                >
+                  {selectedGateKindMeta.label}
+                </span>
+              </div>
               <div className="gate-detail-metric">
                 <span>结论</span>
                 <strong className={selected.passed ? 'ok' : 'bad'}>
@@ -5597,6 +5725,9 @@ export function App(): React.ReactElement {
         selectedDagNode.kind === 'gate' ? '门禁失败' : '',
         selectedDagNode.kind === 'gate' ? '通过' : '',
         selectedDagNode.kind === 'gate' ? '失败' : '',
+        selectedDagNode.kind === 'gate'
+          ? GATE_KIND_META[resolveGateKindForNode(selectedDagNode)].label
+          : '',
       ]);
       const gateVerdictPassed =
         selectedDagNode.kind === 'gate'
@@ -5606,17 +5737,31 @@ export function App(): React.ReactElement {
               ? Boolean(selectedDagNode.meta.passed)
               : selectedCanonicalStatus === 'completed'
           : undefined;
+      const gateIdentityKind =
+        selectedDagNode.kind === 'gate'
+          ? resolveGateKindForNode(selectedDagNode)
+          : undefined;
+      const gateIdentityMeta = gateIdentityKind
+        ? GATE_KIND_META[gateIdentityKind]
+        : undefined;
       return (
         <>
-          <span className="badge">
-            {selectedDagNode.kind === 'gate'
-              ? '0-Token 门禁'
-              : selectedDagNode.kind === 'internal_boss'
+          {gateIdentityKind && gateIdentityMeta ? (
+            <span
+              className={`badge gate-kind-badge gate-kind-${gateIdentityKind}`}
+              title={`${gateIdentityMeta.label}：${gateIdentityMeta.description}`}
+            >
+              {gateIdentityMeta.label}
+            </span>
+          ) : (
+            <span className="badge">
+              {selectedDagNode.kind === 'internal_boss'
                 ? '项目经理'
                 : selectedDagNode.kind === 'external_host'
                   ? '外部宿主'
                   : '子 Agent'}
-          </span>
+            </span>
+          )}
           <strong className="split-detail-role" title={identityTitle}>
             {identityTitle}
           </strong>
@@ -6942,6 +7087,20 @@ export function App(): React.ReactElement {
           >
             {supervisorReminding ? '推送中...' : '提醒主AI'}
           </button>
+        </div>
+      )}
+
+      {/* v2.2.0：只通过构建/基础检查时的柔和琥珀提示（通过任一历史回归或功能验收门禁后自动消失） */}
+      {!replay && activePipeline && showGateCoverageNotice && (
+        <div
+          className="gate-coverage-notice"
+          role="status"
+          title="当前通过的门禁仅覆盖构建 / 常规检查；建议补充或通过历史回归、功能验收门禁后再收口。"
+        >
+          <span className="gate-coverage-notice-dot" aria-hidden="true" />
+          <span className="gate-coverage-notice-text">
+            仅通过构建/基础检查，尚未验证历史回归与新功能
+          </span>
         </div>
       )}
 

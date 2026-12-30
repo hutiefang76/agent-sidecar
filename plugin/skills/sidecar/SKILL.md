@@ -33,7 +33,8 @@ description: 使用 AgentSidecar（agent-sidecar）MCP 工作台按 1%-80% 比�
    - `reasoningEffort`：`low | medium | high | xhigh`；`skills` 注入 Skill 名称或 `SKILL.md` 路径；`mcpHints` 注入优先使用的 MCP 能力提示。
 4. **过程协同与观测**：
    - 补充纠偏：`agent_send_message({ agentId, content, mode: "steer" | "followup" | "interrupt_and_resume" })`；`steer` / `followup` 排队等当前轮结束自动续跑，`interrupt_and_resume` 立刻软中止并按 `sessionId` 续跑。
-   - 0-Token 门禁：`pipeline_run_gate({ pipelineId, name, command })`。
+   - 0-Token 门禁：`pipeline_run_gate({ pipelineId, name, command, kind? })`；`kind` 可取 `build | regression | functional | check`（不传按名称与命令自动推断）。
+   - **门禁分层与防伪门禁（硬约束）**：代码改动严禁仅凭 `build` / `compile` 宣称完成，必须包含「构建检查（`build`）+ 历史回归（`regression`）+ 必要的功能/实机验收（`functional`）+ 独立只读审核」。DAG 中 Agent → 门禁连线标注为「验证」；0-Token 测评对有代码改动却缺回归/功能验收的流水线会告警并扣分。
    - 0-Token 自治闭环：`pipeline_run_loop({ pipelineId?, title?, cwd?, profileId?, prompt, gateName, gateCommand, maxRepairRounds?, skills?, reasoningEffort?, conversationId, conversationTitle })`；`maxRepairRounds` 默认 2、上限 5；立即返回，后台自动执行实现 → 门禁 → repair → 收口。
    - 查进度只用 `pipeline_digest({ pipelineId?, agentId? })`（高压缩比，`< 500 Token` 设计目标）；**禁止把海量原始日志灌入主上下文**。
    - 浏览 / 回流外部会话：`sessions_list({ source?, limit? })`（`source` 可为 `sidecar / codex / reasonix / antigravity`，旧值 `pinhaofan` 兼容）与 `session_import_digest({ source, sessionId })`。
@@ -60,7 +61,7 @@ pipeline_wait({ pipelineId, waitFor: "all", timeoutSeconds: 90 })
 四项能力均为 0 主 AI Token 的观测 / 轻量开关，右侧面板「链路测评」Tab 同步只读展示：
 
 - `monitor_sessions({ activeOnly?, includeEval?, limit? })`：返回按宿主会话分组的紧凑 Markdown 总览表（活跃 / 卡顿子 Agent、强模型占比、Token、测评分数与告警）；关闭时返回“跨会话监控已关闭（可通过 telemetry_configure 开启）”。
-- `trace_eval_report({ pipelineId? })`：返回链路 Span 瀑布摘要与 0-Token 测评报告（总分、5 项检查、告警与优化建议）；开关关闭时明确提示并说明如何开启。
+- `trace_eval_report({ pipelineId? })`：返回链路 Span 瀑布摘要与 0-Token 测评报告（总分、6 项检查含防伪门禁「真门禁覆盖」、告警与优化建议）；开关关闭时明确提示并说明如何开启。
 - `telemetry_configure({ traceEnabled?, evalEnabled?, crossSessionMonitorEnabled?, supervisorEnabled? })`：随时开关四项能力，未传字段保持原值；返回四项开关状态。
 - **主 AI 监督提醒（`supervisorEnabled`，默认开启）**：系统按 MCP 交互记账与宿主 `transcript.jsonl` 增量估算主 AI 真实消耗；一旦强模型占比超标或疑似绕过 AgentSidecar 干重活，`agent_spawn` / `pipeline_digest` / `pipeline_wait` / `pipeline_run_loop` / `pipeline_close` 等模型面工具返回文本最顶部会拼上 `⚠️ [AgentSidecar 监督提醒]`，右侧面板顶栏下方同步展示监督告警横幅。主 AI 必须立刻收敛自身重度操作，把剩余工作下沉给廉价子 Agent；真人可用 `telemetry_configure({ supervisorEnabled: false })` 关闭。
 

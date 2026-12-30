@@ -1348,11 +1348,17 @@ export function createPinhaofanMcpServer(
     {
       title: '运行 0-Token 确定性门禁',
       description:
-        '在流水线工作目录执行编译、测试或检查命令（0 Token 消耗），并将绿灯/红灯与尾日志同步到看板。',
+        '在流水线工作目录执行编译、测试或检查命令（0 Token 消耗），并将绿灯/红灯与尾日志同步到看板。可按 build / regression / functional / check 标注门禁分层，便于防伪门禁测评统计。',
       inputSchema: {
         pipelineId: z.string(),
         name: z.string().describe('门禁名称，如 Maven 编译 / 单元测试'),
         command: z.string().describe('要执行的本地命令'),
+        kind: z
+          .enum(['build', 'regression', 'functional', 'check'])
+          .optional()
+          .describe(
+            '可选：显式声明门禁分层（build 构建检查 / regression 历史回归 / functional 功能·实机验收 / check 基础检查）；不传时按名称与命令自动推断',
+          ),
         targetAgentIds: z
           .array(z.string())
           .optional()
@@ -1361,11 +1367,12 @@ export function createPinhaofanMcpServer(
           ),
       },
     },
-    async ({ pipelineId, name, command, targetAgentIds }) => {
+    async ({ pipelineId, name, command, kind, targetAgentIds }) => {
       const gate = await orchestrator.runGate({
         pipelineId,
         name,
         command,
+        ...(kind ? { kind } : {}),
         ...(targetAgentIds && targetAgentIds.length > 0
           ? { targetAgentIds }
           : {}),
@@ -1374,7 +1381,7 @@ export function createPinhaofanMcpServer(
         content: [
           {
             type: 'text',
-            text: `门禁 [${gate.name}] ${gate.passed ? '通过' : '失败'} (exit=${gate.exitCode}, ${Math.round(gate.durationMs / 1000)}s)\n${gate.passed ? '' : gate.outputTail.slice(-1500)}`,
+            text: `门禁 [${gate.name}] ${gate.passed ? '通过' : '失败'} (exit=${gate.exitCode}, ${Math.round(gate.durationMs / 1000)}s, kind=${gate.kind ?? 'check'})\n${gate.passed ? '' : gate.outputTail.slice(-1500)}`,
           },
         ],
       };
@@ -1388,7 +1395,7 @@ export function createPinhaofanMcpServer(
       title: '获取 AgentSidecar 流水线压缩简报',
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
       description:
-        '返回高压缩比的流水线进度、强弱模型实测占比、门禁状态与子 Agent 结论摘要（< 500 Token），避免把原始日志灌入主上下文。',
+        '返回高压缩比的流水线进度、强弱模型实测占比、门禁分层状态与子 Agent 结论摘要（< 500 Token），避免把原始日志灌入主上下文。',
       inputSchema: {
         pipelineId: z.string().optional(),
         agentId: z.string().optional(),

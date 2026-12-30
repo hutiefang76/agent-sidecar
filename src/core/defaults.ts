@@ -391,7 +391,7 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
   {
     id: 'standard-dev',
     name: '标准研发闭环（默认）',
-    description: '规划 → 编码 → 测试 → 独立只读审核 → 打回修复；适用：常规功能开发',
+    description: '规划 → 编码 → 测试 → 独立只读审核 → 打回修复；代码改动须「构建检查(build) + 历史回归(regression) + 必要功能/实机验收(functional) + 独立只读审核」，严禁仅凭 build 宣称完成；适用：常规功能开发',
     builtin: true,
     steps: [
       { id: 'plan', phase: 'plan', label: '规划扫描', taskPattern: 'assign' },
@@ -414,7 +414,7 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
     id: 'parallel-swarm',
     name: '并行分工攻坚',
     description:
-      '架构拆解 → 多路零重叠并行实现 → 集成测试与门禁 → 独立只读审核 → 打回修复；适用：跨前后端/多模块中大型迭代',
+      '架构拆解 → 多路零重叠并行实现 → 集成测试与门禁 → 独立只读审核 → 打回修复；代码改动须「构建检查(build) + 历史回归(regression) + 必要功能/实机验收(functional) + 独立只读审核」，严禁仅凭 build 宣称完成；适用：跨前后端/多模块中大型迭代',
     builtin: true,
     steps: [
       { id: 'plan', phase: 'plan', label: '架构拆解', taskPattern: 'assign' },

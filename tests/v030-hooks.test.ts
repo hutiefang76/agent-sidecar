@@ -188,7 +188,7 @@ test('evaluateGovernanceDecision 覆盖 ok/warn/ask/block、自定义阈值、�
   assert.equal(warn.level, 'warn');
   assert.match(warn.reason, /pipeline_create/);
   assert.match(warn.reason, /agent_spawn/);
-  assert.match(warn.reason, /DeepSeek/);
+  assert.match(warn.reason, /子 Agent/);
   assert.match(warn.reason, /telemetry_configure/);
   assert.match(warn.reason, /bypassedConversations/);
   assert.ok(warn.modelReminder && warn.modelReminder.includes(warn.reason));
@@ -307,7 +307,7 @@ test('v0.3.1 evaluateActionGovernanceDecision 按直改不同文件数分级，�
   assert.match(ask.reason, /审批阈值 3 \/ 强拦阈值 5/);
   assert.match(ask.reason, /pipeline_create/);
   assert.match(ask.reason, /agent_spawn/);
-  assert.match(ask.reason, /DeepSeek/);
+  assert.match(ask.reason, /子 Agent/);
   assert.match(ask.reason, /telemetry_configure/);
   assert.match(ask.reason, /单会话豁免/);
   assert.match(ask.modelReminder ?? '', /动作审批/);
@@ -552,7 +552,7 @@ test('v0.3.1 PreToolUse 动作级文件计数：allow/force_ask/deny、去重、
     assert.match(String(third.reason ?? ''), /动作审批/);
     assert.match(String(third.reason ?? ''), /pipeline_create/);
     assert.match(String(third.reason ?? ''), /agent_spawn/);
-    assert.match(String(third.reason ?? ''), /DeepSeek/);
+    assert.match(String(third.reason ?? ''), /子 Agent/);
     assert.match(String(third.reason ?? ''), /telemetry_configure/);
     assert.match(String(third.reason ?? ''), /单会话豁免/);
     assert.equal(editedFilesOf().length, 3);

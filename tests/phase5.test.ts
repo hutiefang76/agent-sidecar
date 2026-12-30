@@ -278,7 +278,7 @@ test('2. 0-Token 测评：省流+全通过拿高分，超支+失败门禁产生�
     assert.ok(goodPayload.evalReport, '开启测评时应返回 evalReport');
     const goodReport = goodPayload.evalReport!;
     assert.equal(goodReport.pipelineId, goodPipeline.id);
-    assert.equal(goodReport.checks.length, 5, '应包含 5 条检查项');
+    assert.equal(goodReport.checks.length, 6, '应包含 6 条检查项');
     assert.ok(
       goodReport.grade === 'A' || goodReport.grade === 'B',
       `高省流+门禁全通过应为 A/B 档，实际 ${goodReport.grade}（${goodReport.overallScore} 分）`,

@@ -195,7 +195,7 @@ export function evaluatePrimaryHostSupervision(params: {
   ) {
     overBudget = true;
     alerts.push(
-      `强模型实测占比 ${Math.round(ratio.actualStrongRatio * 100)}% 超出目标档位 ${Math.round(ratio.targetStrongRatio * 100)}%（建议停止主对话重度操作，下沉给 DeepSeek 执行）`,
+      `强模型实测占比 ${Math.round(ratio.actualStrongRatio * 100)}% 超出目标档位 ${Math.round(ratio.targetStrongRatio * 100)}%（建议停止主对话重度操作，下沉给子 Agent 执行）`,
     );
   }
 
@@ -224,7 +224,7 @@ export function evaluatePrimaryHostSupervision(params: {
     status.modelReminder = [
       '⚠️ [AgentSidecar 监督提醒]',
       alerts.join(' | '),
-      '请立即停止主对话重度操作，把编码/修复/批量检索用 spawn_agent 下沉给 DeepSeek 执行。',
+      '请立即停止主对话重度操作，把编码/修复/批量检索用 spawn_agent 下沉给子 Agent 执行。',
     ].join(' ');
   }
 
@@ -344,7 +344,7 @@ export function evaluateGovernanceDecision(params: {
   const reason = [
     `当前主 AI 会话自上次派发子 Agent 后新增约 ${deltaTokens} 估算 Token`,
     `（warn=${formatTokenCount(warnTokens)} / ask=${formatTokenCount(askTokens)} / block=${formatTokenCount(blockTokens)}，已触及「${levelLabel}」）。`,
-    '请立即调用 pipeline_create 创建流水线，并用 agent_spawn 将多文件扫描/改码/修复/测试下沉给 DeepSeek 子 Agent（传入当前 conversationId），不要再让主 AI 直干重活。',
+    '请立即调用 pipeline_create 创建流水线，并用 agent_spawn 将多文件扫描/改码/修复/测试下沉给子 Agent 执行（传入当前 conversationId），不要再让主 AI 直干重活。',
     '如需放宽或关闭：调用 telemetry_configure 调整 warnTokens/askTokens/blockTokens/governanceMode，或把当前会话 ID 加入 bypassedConversations 做单会话豁免。',
   ].join('');
   const prefix =
@@ -445,7 +445,7 @@ export function evaluateActionGovernanceDecision(params: {
   const reason =
     `本会话自上次派发廉价子 Agent 以来，主 AI 已直接涉及修改 ${count} 个不同文件` +
     `（审批阈值 ${askDirectFiles} / 强拦阈值 ${blockDirectFiles}），` +
-    '建议用 pipeline_create + agent_spawn 下沉给 DeepSeek 执行；' +
+    '建议用 pipeline_create + agent_spawn 下沉给子 Agent 执行；' +
     '如需本会话直接修改，可用 telemetry_configure 加入单会话豁免。';
   const prefix =
     level === 'block'

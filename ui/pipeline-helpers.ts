@@ -1,7 +1,15 @@
 // 流水线列表排序、打开语义与 ?pipeline= 直达 URL 的纯函数辅助（0-Token，可单测）
-import type { PipelineRecord } from '../src/shared/types.js';
+import {
+  GATE_KINDS,
+  inferGateKind as inferSharedGateKind,
+  type GateKind,
+  type PipelineRecord,
+} from '../src/shared/types.js';
 import { APP_VERSION } from '../src/shared/version.js';
 import { isUuidLike } from './dag-layout.js';
+
+export type { GateKind };
+export { GATE_KINDS };
 
 /** 按最新时间倒序：updatedAt 降序，相等时按 createdAt 降序 */
 export function sortByLatestTime<T>(
@@ -566,4 +574,165 @@ export function hasNewerUiVersion(
   clientVersion: string = APP_VERSION,
 ): boolean {
   return isServerVersionNewer(serverVersion, clientVersion);
+}
+
+/* ------------------ v2.2.0：门禁分层（构建检查 / 历史回归 / 功能验收 / 常规检查） ------------------ */
+
+export interface GateKindMeta {
+  kind: GateKind;
+  /** 分层徽标文案（构建检查 / 历史回归 / 功能验收 / 常规检查） */
+  label: string;
+  /** 语气标识（对应徽标配色：温和灰蓝 / 清爽绿青 / 醒目紫靛 / 低调中性灰） */
+  tone: GateKind;
+  description: string;
+}
+
+export const GATE_KIND_META: Record<GateKind, GateKindMeta> = {
+  build: {
+    kind: 'build',
+    label: '构建检查',
+    tone: 'build',
+    description: '编译 / 构建 / 类型 / 静态检查（如 tsc、eslint、mvn compile），不代表功能已完成验收',
+  },
+  regression: {
+    kind: 'regression',
+    label: '历史回归',
+    tone: 'regression',
+    description: '运行既有测试集（如 npm test / pytest / vitest），验证本次改动未破坏历史行为',
+  },
+  functional: {
+    kind: 'functional',
+    label: '功能验收',
+    tone: 'functional',
+    description: '端到端 / 集成 / 冒烟 / 实机验收（如 e2e / playwright），验证新功能真实可用',
+  },
+  check: {
+    kind: 'check',
+    label: '常规检查',
+    tone: 'check',
+    description: 'git status / git diff / 目录等基础只读检查',
+  },
+};
+
+export const GATE_KIND_LABELS: Record<GateKind, string> = {
+  build: GATE_KIND_META.build.label,
+  regression: GATE_KIND_META.regression.label,
+  functional: GATE_KIND_META.functional.label,
+  check: GATE_KIND_META.check.label,
+};
+
+/** 校验任意值是否为合法门禁分层枚举；非法 / 缺省返回 undefined */
+export function normalizeGateKind(raw?: unknown): GateKind | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const key = raw.trim().toLowerCase();
+  return (GATE_KINDS as readonly string[]).includes(key)
+    ? (key as GateKind)
+    : undefined;
+}
+
+export function isGateKind(raw?: unknown): raw is GateKind {
+  return normalizeGateKind(raw) !== undefined;
+}
+
+/**
+ * 历史无 gateKind 字段时的轻量兼容推断：
+ * 与 src/shared/types.ts 共享同一规则（显式 kind 优先 → 功能验收 → 历史回归 → 构建检查 → 常规检查），
+ * 避免前端徽标与后端防伪门禁口径漂移。
+ */
+export function inferGateKind(
+  name?: string | null,
+  command?: string | null,
+  explicit?: unknown,
+): GateKind {
+  return inferSharedGateKind(
+    name ?? '',
+    command ?? '',
+    normalizeGateKind(explicit),
+  );
+}
+
+export interface GateKindInput {
+  /** 后端 DagNode.gateKind（新字段） */
+  gateKind?: unknown;
+  /** 后端 GateRunRecord.kind（新字段） */
+  kind?: unknown;
+  name?: unknown;
+  command?: unknown;
+  title?: unknown;
+}
+
+/** 解析门禁分层：优先后端显式 gateKind / kind，历史数据缺失时按名称 / 命令轻量推断 */
+export function resolveGateKind(input?: GateKindInput | null): GateKind {
+  if (!input) return 'check';
+  const explicit =
+    normalizeGateKind(input.gateKind) ?? normalizeGateKind(input.kind);
+  if (explicit) return explicit;
+  const name = typeof input.name === 'string' ? input.name : '';
+  const title = typeof input.title === 'string' ? input.title : '';
+  const command = typeof input.command === 'string' ? input.command : '';
+  return inferGateKind(`${name} ${title}`.trim(), command);
+}
+
+/** 分层徽标文案（兼容直接传枚举 / 命令文本 / 空值） */
+export function gateKindLabel(input?: unknown): string {
+  const explicit = normalizeGateKind(input);
+  if (explicit) return GATE_KIND_META[explicit].label;
+  const text = typeof input === 'string' ? input : '';
+  return GATE_KIND_META[inferGateKind(text)].label;
+}
+
+export interface GateCoverageEntry {
+  passed?: boolean;
+  name?: string;
+  command?: string;
+  title?: string;
+  kind?: unknown;
+  gateKind?: unknown;
+}
+
+export interface AgentChangeLike {
+  phase?: string;
+  status?: string;
+  filesTouched?: readonly unknown[] | null;
+}
+
+/** 是否存在已通过的历史回归 / 功能验收门禁（任一通过即视为已做深层验证） */
+export function hasPassedDeepVerificationGate(
+  gates: readonly GateCoverageEntry[] | null | undefined,
+): boolean {
+  if (!Array.isArray(gates)) return false;
+  return gates.some((gate) => {
+    if (!gate || gate.passed !== true) return false;
+    const kind = resolveGateKind(gate);
+    return kind === 'regression' || kind === 'functional';
+  });
+}
+
+/**
+ * v2.2.0：缺历史回归 / 功能验收的温和提醒判定：
+ * - 存在代码改动：任一子 Agent 有非空 filesTouched，或完成过 implement / repair；
+ * - 存在已通过门禁，但没有任何通过的 regression / functional 门禁（全是 build / check）；
+ * - 一旦通过任一 regression / functional 门禁立即返回 false（提示消失）。
+ */
+export function needsGateVerificationNotice(input: {
+  gates?: readonly GateCoverageEntry[] | null;
+  agents?: readonly AgentChangeLike[] | null;
+}): boolean {
+  const agents = Array.isArray(input.agents) ? input.agents : [];
+  const hasCodeChanges = agents.some((agent) => {
+    if (!agent) return false;
+    if (Array.isArray(agent.filesTouched) && agent.filesTouched.length > 0) {
+      return true;
+    }
+    const phase = typeof agent.phase === 'string' ? agent.phase : '';
+    return (
+      agent.status === 'completed' &&
+      (phase === 'implement' || phase === 'repair')
+    );
+  });
+  if (!hasCodeChanges) return false;
+  const gates = Array.isArray(input.gates) ? input.gates : [];
+  const passedGates = gates.filter((gate) => gate && gate.passed === true);
+  if (passedGates.length === 0) return false;
+  return !hasPassedDeepVerificationGate(passedGates);
 }

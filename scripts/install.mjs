@@ -40,6 +40,7 @@ export const CODEX_PINHAOFAN_RULES_BLOCK = [
   '- `pipeline_create` 后顺手调用一次 `workbench_open`：Codex 桌面端若尚无看板在线，优先用 Codex 右侧内置浏览器/页面标签打开 http://127.0.0.1:3777/?host=codex&follow=1（不另开外部系统浏览器）；纯终端 CLI 场景再传 `openInBrowser: true` 拉起系统浏览器；已有看板在线时不重复打开新页签。',
   '- 子 Agent 按当前配置路由到本机已接入的官方 CLI 适配器（如 `reasonix` / `dsh` / `claude` 等，不偏向单一模型）；严禁在 Codex 内再嵌套调 `codex`。',
   '- 可用 `pipeline_run_gate` / `pipeline_run_loop` 把编译与单测门禁收口在 0-Token 闭环内；`agent_spawn` / `pipeline_run_loop` 后调用 `pipeline_wait` 等终态，遇 `waiting_host` 立即亲自执行并 `agent_report_host_result` 回写。',
+  '- 代码改动严禁仅凭 `build` / `compile` 宣称完成：必须包含「构建检查（`build`）+ 历史回归（`regression`）+ 必要的功能/实机验收（`functional`）+ 独立只读审核」。',
   '- 可随时在浏览器打开固定地址 http://127.0.0.1:3777 查看 DAG、直聊子 Agent 与跨端数据分析。',
   CODEX_RULES_END,
 ].join('\n');
@@ -48,7 +49,7 @@ export const CODEX_PINHAOFAN_RULES_BLOCK = [
 export function readAppVersion() {
   const pkg = readJsonSafe(path.join(ROOT_DIR, 'package.json'));
   if (pkg && typeof pkg.version === 'string') return pkg.version;
-  return '2.1.1';
+  return '2.2.0';
 }
 
 /**

@@ -1,6 +1,8 @@
 import type {
   AgentRunRecord,
   EvalCheckItem,
+  GateCheckResult,
+  GateKind,
   PipelineEvalReport,
   PipelineRecord,
   RatioBreakdown,
@@ -8,6 +10,7 @@ import type {
   SessionMonitorEntry,
   TraceSpan,
 } from '../shared/types.js';
+import { inferGateKind } from '../shared/types.js';
 import { computeRatioBreakdown } from './routing.js';
 
 /** 子 Agent 卡顿判定阈值：running 且超过 10 分钟无更新 */
@@ -325,13 +328,82 @@ const tokenEfficiencyRule: EvalRule = {
   },
 };
 
-/** 默认内置规则集（5 条 × 20 分 = 100 分） */
+/** v2.2.0：是否存在实质代码改动（用于防「伪门禁」判定；纯只读/审计流水线不误报） */
+export function hasSubstantiveCodeChange(agents: AgentRunRecord[]): boolean {
+  for (const agent of agents ?? []) {
+    const touched = (agent as AgentRunRecord & { filesTouched?: unknown })
+      .filesTouched;
+    if (Array.isArray(touched) && touched.length > 0) return true;
+    if (
+      agent.status === 'completed' &&
+      (agent.phase === 'implement' || agent.phase === 'repair')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** v2.2.0：解析单条门禁分层（显式 kind 优先，否则按名称与命令推断） */
+export function resolveGateKind(
+  gate: Pick<GateCheckResult, 'name' | 'command' | 'kind'>,
+): GateKind {
+  return inferGateKind(gate.name ?? '', gate.command ?? '', gate.kind);
+}
+
+/** 6) 防「伪门禁」：有实质代码改动时，仅通过 build/check 不足以宣称完成 */
+const gateVerificationDepthRule: EvalRule = {
+  id: 'gate_verification_depth',
+  label: '真门禁覆盖',
+  evaluate(ctx: EvalContext): EvalCheckItem {
+    const maxScore = 20;
+    if (!hasSubstantiveCodeChange(ctx.agents ?? [])) {
+      return {
+        ruleId: 'gate_verification_depth',
+        label: '真门禁覆盖',
+        score: maxScore,
+        maxScore,
+        severity: 'ok',
+        detail: '未检测到实质代码改动（只读/审计类流水线），无需历史回归或功能验收',
+      };
+    }
+    const gates = ctx.pipeline.gates ?? [];
+    const passedKinds = new Set<GateKind>(
+      gates.filter((g) => g.passed).map((g) => resolveGateKind(g)),
+    );
+    if (passedKinds.has('regression') || passedKinds.has('functional')) {
+      return {
+        ruleId: 'gate_verification_depth',
+        label: '真门禁覆盖',
+        score: maxScore,
+        maxScore,
+        severity: 'ok',
+        detail: `已通过历史回归/功能验收门禁（通过分层：${Array.from(passedKinds).join('、')}）`,
+      };
+    }
+    const penalty = 15;
+    return {
+      ruleId: 'gate_verification_depth',
+      label: '真门禁覆盖',
+      score: clampScore(maxScore - penalty, maxScore),
+      maxScore,
+      severity: 'warn',
+      detail:
+        '仅通过构建/基础检查，尚未执行历史回归或功能验收（禁止仅凭 build 宣称完成）',
+      suggestion:
+        '请补充运行历史回归单测（kind=regression）或功能/实机验收（kind=functional）',
+    };
+  },
+};
+
+/** 默认内置规则集（6 条 × 20 分 = 120 分，overallScore 归一化为 0-100 百分制） */
 export const DEFAULT_EVAL_RULES: EvalRule[] = [
   ratioAdherenceRule,
   gatePassRateRule,
   agentReliabilityRule,
   latencyHotspotRule,
   tokenEfficiencyRule,
+  gateVerificationDepthRule,
 ];
 
 /**

@@ -2,7 +2,7 @@
 
 > **AgentSidecar**（`agent-sidecar`，中文昵称「边车台」）是给原生 AI App（Antigravity / Codex / Claude Code / DeepSeek Harness / Reasonix …）加装的 **MCP 侧车（sidecar）**：主 AI 继续用你正在用的 App 与模型，重复、批量的编码 / 检索 / 测试工作下沉给更便宜的官方 CLI 子 Agent；1% ~ 80% 省流路由、三层实时 DAG、0-Token 门禁、独立只读审核，全部在本地环回里运行。
 >
-> 当前版本：**v2.1.1** · 许可证：[MIT](./LICENSE) · 运行要求：**Node.js >= 20**
+> 当前版本：**v2.2.0** · 许可证：[MIT](./LICENSE) · 运行要求：**Node.js >= 20**
 
 ## 为什么不另起炉灶？
 
@@ -78,7 +78,7 @@ npx agent-sidecar open
 npm ci
 npm run build
 node bin/agent-sidecar.mjs install --auto
-npm run pack:prebuilt   # 生成 release/agent-sidecar-v2.1.1-prebuilt.tar.gz 预编译包（发布用）
+npm run pack:prebuilt   # 生成 release/agent-sidecar-v2.2.0-prebuilt.tar.gz 预编译包（发布用）
 ```
 
 更多子命令：
@@ -161,7 +161,7 @@ npx agent-sidecar install --dsh   # 打印可直接粘贴的 mcpServers 配置�
 - **三层实时 DAG（Live DAG）**：`external_host → internal_boss → agent / gate / report_*` 的真实运行图，只画真正发生的节点与语义边（派发 / 自动续跑·重试 / 打回修复 / 汇报主 AI / 完成收口），前端纯函数拓扑分层自动布局。
 - **动态 CLI 探测与安装提示**：`adapters_status` 与 `agent-sidecar doctor` 实时探测 `codex / claude / gemini / dsh / reasonix / opencode / pi`，已安装给出真实路径，未安装直接打印官方安装命令。
 - **1% ~ 80% 省流路由（Ratio Router）**：7 个档位（`ratio-1` … `ratio-80` + `mix-cheap-exec-strong-review`）按阶段把 `plan / implement / repair / test / review` 分给不同成本层级模型，运行中可随时热切换。
-- **0-Token 门禁与独立只读审核（Zero-Token Gate & Read-Only Review）**：`pipeline_run_gate` / `pipeline_run_loop` 把编译、单测与修复循环收口在 0 主 AI Token 的闭环内；`read-only` 审核角色独立把关，重试耗尽只汇报、不擅自切强模型。
+- **0-Token 门禁与独立只读审核（Zero-Token Gate & Read-Only Review）**：`pipeline_run_gate` / `pipeline_run_loop` 把编译、单测与修复循环收口在 0 主 AI Token 的闭环内；门禁按 `build` / `regression` / `functional` / `check` 分层，**代码改动严禁仅凭 `build` / `compile` 宣称完成，必须包含「构建检查（`build`）+ 历史回归（`regression`）+ 必要的功能/实机验收（`functional`）+ 独立只读审核」**；DAG 中 Agent → 门禁连线标注「验证」，0-Token 测评对缺回归/功能验收的改动触发防伪门禁告警与扣分；`read-only` 审核角色独立把关，重试耗尽只汇报、不擅自切强模型。
 - **100% 本地环回安全（Localhost-Only）**：HTTP + SSE 只监听 `127.0.0.1`，Host 头防 DNS Rebinding + 同源 Token 鉴权，固定端口 `3777` 单例复用；所有配置只写用户目录，自动备份 + 原子写入。
 
 ## 省流档位速查表
@@ -206,7 +206,7 @@ npm install
 npm run typecheck   # TypeScript 严格模式检查
 npm test            # node:test 全量单测
 npm run build       # 构建 dist/index.html、dist/server.mjs、dist/hook.mjs
-npm run pack:prebuilt  # 打包最小运行集：release/agent-sidecar-v2.1.1-prebuilt.tar.gz（发布用）
+npm run pack:prebuilt  # 打包最小运行集：release/agent-sidecar-v2.2.0-prebuilt.tar.gz（发布用）
 npm run doctor      # 本地体检（agent-sidecar doctor）
 npm run web         # 启动 / 复用固定端口单例 Web 工作台
 ```

@@ -8,6 +8,7 @@ import { readSidecarEnv, readSidecarEnvAny } from '../shared/env.js';
 import type {
   CostTier,
   CustomCliSpec,
+  GateKind,
   MessageDeliveryMode,
   OpenAiCompatSpec,
   PermissionMode,
@@ -574,10 +575,18 @@ export async function startHttpBridge(
               (id): id is string => typeof id === 'string' && id.trim().length > 0,
             )
           : undefined;
+        const kindRaw =
+          typeof body.kind === 'string' ? body.kind.trim().toLowerCase() : '';
+        const kind: GateKind | undefined = (
+          ['build', 'regression', 'functional', 'check'] as readonly string[]
+        ).includes(kindRaw)
+          ? (kindRaw as GateKind)
+          : undefined;
         const gate = await orchestrator.runGate({
           pipelineId: String(body.pipelineId),
           name: String(body.name ?? '自定义检查'),
           command: String(body.command ?? ''),
+          ...(kind ? { kind } : {}),
           ...(targetAgentIds && targetAgentIds.length > 0
             ? { targetAgentIds }
             : {}),

@@ -308,6 +308,8 @@ export interface AgentNodeV110Extras {
   gateDurationMs?: number;
   /** v1.3.0：门禁检查目标 Agent 列表 */
   gateTargetAgentIds?: string[];
+  /** v2.2.0：门禁分层（后端新字段：'build' | 'regression' | 'functional' | 'check'；历史数据可缺省） */
+  gateKind?: string;
 }
 
 export interface AgentRunV110Extras {
@@ -324,6 +326,8 @@ export interface AgentRunV110Extras {
   reviewVerdict?: 'pass' | 'reject';
   /** v1.3.0：审核通过 / 打回原因 */
   reviewReason?: string;
+  /** v2.2.0：该子 Agent 触碰过的文件列表（后端新字段；缺失时按 phase 兜底判断） */
+  filesTouched?: string[];
 }
 
 export interface DagEdgeV110Extras {
@@ -1950,7 +1954,20 @@ export function computeDagLayout(
     const edgeMeta = CANONICAL_EDGE_META[canonicalKind];
     const emphasis: DagEdgeEmphasis = edgeMeta.emphasis;
     const isAutoChainEdge = edge.id.startsWith('chain:');
-    const label = isAutoChainEdge && edge.label ? edge.label : edgeMeta.label;
+    // v2.2.0：指向门禁节点的验证边（agent → gate / 旧数据 handoff 指向 gate:*）统一显示「验证」，
+    // 不再沿用规范握手标签「交接」，避免图中满屏「交接」误导门禁语义。
+    const targetIsGate =
+      target.kind === 'gate' || edge.to.startsWith('gate:');
+    const isGateVerifyEdge =
+      targetIsGate &&
+      (edge.kind === 'gate' ||
+        edge.kind === 'gate_pass' ||
+        canonicalKind === 'handoff');
+    const label = isGateVerifyEdge
+      ? '验证'
+      : isAutoChainEdge && edge.label
+        ? edge.label
+        : edgeMeta.label;
     const sameLayer = target.layer === source.layer;
     let reversed: boolean;
     let p0: Point;
@@ -2176,6 +2193,8 @@ export interface GateAttemptTab {
   statusLabel: '通过' | '失败';
   /** 例：第 1 次 (失败) */
   label: string;
+  /** v2.2.0：后端门禁分层原始字段（GateRunRecord.kind，历史数据可缺省） */
+  kind?: string;
 }
 
 export interface GateAttemptQuery {
@@ -2189,6 +2208,23 @@ type GateHistoryLike = NonNullable<PipelineRecord['gateHistory']>[number] & {
   outputTail?: string;
 };
 
+interface GateRecordKindCarrier {
+  kind?: unknown;
+  gateKind?: unknown;
+}
+
+/** v2.2.0：提取门禁记录的分层原始字段（GateRunRecord.kind，兼容 gateKind 别名） */
+function pickGateKind(
+  ...sources: Array<GateRecordKindCarrier | undefined>
+): string | undefined {
+  for (const source of sources) {
+    if (!source) continue;
+    const raw = source.kind ?? source.gateKind;
+    if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  }
+  return undefined;
+}
+
 interface RawGateAttempt {
   order: number;
   id: string;
@@ -2200,6 +2236,7 @@ interface RawGateAttempt {
   outputTail: string;
   targetAgentIds: string[];
   ts: string;
+  kind?: string;
 }
 
 function gateTimestampSortKey(ts: string): number {
@@ -2276,6 +2313,10 @@ export function groupGateAttempts(
         (id): id is string => typeof id === 'string' && id.trim().length > 0,
       ),
       ts: typeof entry.ts === 'string' ? entry.ts : full?.ts ?? '',
+      kind: pickGateKind(
+        entry as GateHistoryLike & GateRecordKindCarrier,
+        full as GateRecordKindCarrier | undefined,
+      ),
     });
     if (entry.id) seenIds.add(entry.id);
   }
@@ -2301,6 +2342,7 @@ export function groupGateAttempts(
           )
         : [],
       ts: typeof gateItem.ts === 'string' ? gateItem.ts : '',
+      kind: pickGateKind(gateItem as unknown as GateRecordKindCarrier),
     });
     if (gateItem.id) seenIds.add(gateItem.id);
   }
@@ -2340,6 +2382,7 @@ export function groupGateAttempts(
       ts: item.ts,
       statusLabel,
       label: `第 ${idx + 1} 次 (${statusLabel})`,
+      ...(item.kind ? { kind: item.kind } : {}),
     };
   });
 }

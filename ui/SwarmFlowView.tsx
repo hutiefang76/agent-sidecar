@@ -40,7 +40,9 @@ import {
   type DagNodeWithV110,
 } from './dag-layout.js';
 import {
+  GATE_KIND_META,
   formatGateCommandLabel,
+  resolveGateKind,
   stripGateDurationNoise,
 } from './pipeline-helpers.js';
 
@@ -372,6 +374,50 @@ export function SwarmFlowView({
         : null,
     [activeDag, expandedChains, activeDensity],
   );
+
+  /**
+   * v2.2.0：指向门禁节点的验证边（agent → gate / 旧数据 handoff 指向 gate:*）。
+   * 多条并行边汇聚同一门禁时，每张门禁卡只保留一个「验证」标签，避免标签互相遮挡。
+   */
+  const isGateInboundEdge = (edge: DagLayoutEdge): boolean => {
+    const target = dagNodeMap.get(edge.to);
+    const targetIsGate = target
+      ? target.kind === 'gate'
+      : edge.to.startsWith('gate:');
+    return (
+      targetIsGate &&
+      (edge.kind === 'gate' ||
+        edge.kind === 'gate_pass' ||
+        edge.canonicalKind === 'handoff')
+    );
+  };
+  /** v2.2.0：点到门禁的边标签优先用后端传入（新数据为「验证」），旧数据 handoff/交接 兜底统一为「验证」 */
+  const edgeDisplayLabel = (edge: DagLayoutEdge): string => {
+    if (!isGateInboundEdge(edge)) return edge.label;
+    const raw = (edge.label ?? '').trim();
+    if (!raw || raw === '交接' || raw === 'handoff') return '验证';
+    return raw;
+  };
+  const gateLabelEdgeIds = useMemo(() => {
+    const ids = new Set<string>();
+    const seenTargets = new Set<string>();
+    for (const edge of layout?.edges ?? []) {
+      const target = dagNodeMap.get(edge.to);
+      const targetIsGate = target
+        ? target.kind === 'gate'
+        : edge.to.startsWith('gate:');
+      const isGateEdge =
+        targetIsGate &&
+        (edge.kind === 'gate' ||
+          edge.kind === 'gate_pass' ||
+          edge.canonicalKind === 'handoff');
+      if (!isGateEdge) continue;
+      if (seenTargets.has(edge.to)) continue;
+      seenTargets.add(edge.to);
+      ids.add(edge.id);
+    }
+    return ids;
+  }, [layout, dagNodeMap]);
 
   const billing = useMemo(
     () => resolveWorkbenchBilling(ratio, pipeline),
@@ -976,6 +1022,15 @@ export function SwarmFlowView({
     const command = String(
       ext.gateCommand ?? node.meta?.command ?? node.title ?? '',
     );
+    // v2.2.0：门禁分层徽标（优先后端 gateKind，历史数据按名称 / 命令轻量推断）
+    const gateKind = resolveGateKind({
+      gateKind: ext.gateKind ?? node.meta?.gateKind,
+      kind: node.meta?.kind,
+      name: node.title,
+      command,
+      title: node.title,
+    });
+    const gateKindMeta = GATE_KIND_META[gateKind];
     // v2.1.1：长命令行轻量可读化（如 Maven test），完整命令保留在 title 与门禁详情面板
     const shortCommand = formatGateCommandLabel(command);
     const exitCode = ext.gateExitCode ?? node.meta?.exitCode;
@@ -1001,6 +1056,7 @@ export function SwarmFlowView({
       shortCommand,
       command,
       '0-Token 门禁',
+      gateKindMeta.label,
       CANONICAL_STATUS_META[canonicalStatus].label,
     ]);
     const gateSubtitle = stripGateDurationNoise(gateSubtitleRaw);
@@ -1009,6 +1065,12 @@ export function SwarmFlowView({
         <>
           <div className="dag-node-title-row">
             <span className={`dot ${nodeDotClass(canonicalStatus)}`} />
+            <span
+              className={`dag-kind-badge gate-kind-badge gate-kind-${gateKind}`}
+              title={`${gateKindMeta.label}：${gateKindMeta.description}`}
+            >
+              {gateKindMeta.label}
+            </span>
             <strong className="dag-node-title dag-gate-cmd" title={command}>
               {shortCommand || '门禁检查'}
             </strong>
@@ -1030,7 +1092,12 @@ export function SwarmFlowView({
     return (
       <>
         <div className="dag-node-head">
-          <span className="dag-kind-badge gate">0-Token 门禁</span>
+          <span
+            className={`dag-kind-badge gate-kind-badge gate-kind-${gateKind}`}
+            title={`${gateKindMeta.label}：${gateKindMeta.description}`}
+          >
+            {gateKindMeta.label}
+          </span>
           <span className="spacer" />
           <span className={`badge status-${canonicalStatus}`}>
             {CANONICAL_STATUS_META[canonicalStatus].label}
@@ -1423,9 +1490,17 @@ export function SwarmFlowView({
               })}
             </svg>
             {layout.edges.map((edge) => {
-              if (!edge.label) return null;
-              // v1.4.0：无聚焦时高频 assign / handoff 边不挂满屏重复椭圆标签，仅关键语义边精简展示
-              if (!focusNodeId && !KEY_EDGE_LABEL_KINDS.has(edge.canonicalKind)) {
+              const gateInbound = isGateInboundEdge(edge);
+              const labelText = edgeDisplayLabel(edge);
+              if (!labelText) return null;
+              if (gateInbound) {
+                // v2.2.0：多条并行边汇聚同一门禁时只保留一个「验证」标签，避免互相遮挡
+                if (!gateLabelEdgeIds.has(edge.id)) return null;
+              } else if (
+                !focusNodeId &&
+                !KEY_EDGE_LABEL_KINDS.has(edge.canonicalKind)
+              ) {
+                // v1.4.0：无聚焦时高频 assign / handoff 边不挂满屏重复椭圆标签，仅关键语义边精简展示
                 return null;
               }
               const focused = isEdgeFocused(edge);
@@ -1434,12 +1509,14 @@ export function SwarmFlowView({
                 <span
                   key={`label-${edge.id}`}
                   className={`dag-edge-label dag-edge-label-kind-${edge.canonicalKind} dag-edge-label-${edge.emphasis}${
-                    focused ? ' dag-edge-focused' : ''
-                  }${dimmed ? ' dag-edge-dimmed' : ''}`}
+                    gateInbound ? ' dag-edge-label-gate-verify' : ''
+                  }${focused ? ' dag-edge-focused' : ''}${
+                    dimmed ? ' dag-edge-dimmed' : ''
+                  }`}
                   style={{ left: edge.labelX, top: edge.labelY }}
-                  title={edge.label}
+                  title={labelText}
                 >
-                  {edge.label}
+                  {labelText}
                 </span>
               );
             })}

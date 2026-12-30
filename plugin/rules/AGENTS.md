@@ -16,6 +16,11 @@
 - 选定后必须向用户**一句话简短公示**所选谱系与理由（例如：「本次采用 `standard-dev`：规划 → 编码 → 测试 → 只读审核闭环」）。
 - `pipeline_create` 后顺手调用一次 `workbench_open(conversationId)`：Codex 桌面端若尚无看板在线，优先用 Codex 右侧内置浏览器/页面标签打开 `http://127.0.0.1:3777/?host=codex&follow=1`（不另开外部系统浏览器）；纯终端 Codex CLI 场景再传 `openInBrowser: true` 拉起系统浏览器；已有看板页面在线（SSE 活跃）时不重复打开新页签、仅自动同步切换。
 
+## 门禁分层与防伪门禁（硬约束）
+- 代码改动严禁仅凭 `build` / `compile` 宣称完成：必须包含「构建检查（`build`）+ 历史回归（`regression`）+ 必要的功能/实机验收（`functional`）+ 独立只读审核」。
+- `pipeline_run_gate` 可显式传 `kind: build | regression | functional | check`（未传时按名称与命令自动推断）；DAG 中 Agent → 门禁连线统一标注为「验证」。
+- 0-Token 测评会对「有代码改动但未通过历史回归或功能验收」触发防伪门禁告警并扣分，禁止只跑 build 就宣称完成。
+
 ## 目标比例 vs 实时比例
 - `ratio-10` 等档位是**目标比例（路由预算策略）**，用于决定各阶段模型路由；面板展示的是**实时比例（统计观测）**。
 - 原生 `PreToolUse` 钩子仅按主 AI 直接改文件数做尾部动作门禁（默认第 3 个不同文件弹窗审批、第 5 个硬拦截），零前缀缓存损耗。

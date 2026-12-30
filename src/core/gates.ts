@@ -3,6 +3,9 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import type { GateCheckResult, GitFileChange } from '../shared/types.js';
 
+/** v2.2.0：门禁分层纯函数同时从 gates 模块再导出一份，便于前后端按域引用 */
+export { GATE_KINDS, inferGateKind, type GateKind } from '../shared/types.js';
+
 /** 0-Token 确定性门禁接口（开闭原则：编译、单测、Lint、自定义脚本皆可实现） */
 export interface GateRunner {
   run(params: {

@@ -19,6 +19,7 @@ import type {
   ExternalSessionSummary,
   FailureDiagnosis,
   GateCheckResult,
+  GateKind,
   GitFileChange,
   GlobalOverviewPayload,
   HostKind,
@@ -58,7 +59,7 @@ import type {
   WorkflowPreset,
   WorkflowPresetStep,
 } from '../shared/types.js';
-import { TELEMETRY_SCHEMA_VERSION } from '../shared/types.js';
+import { inferGateKind, TELEMETRY_SCHEMA_VERSION } from '../shared/types.js';
 import { AdapterRegistry, type WorkerAdapter, type WorkerRunHandle } from '../adapters/registry.js';
 import { APP_VERSION } from '../shared/version.js';
 import { CustomCliAdapter } from '../adapters/custom-cli.js';
@@ -130,6 +131,8 @@ import {
 import {
   PipelineEvaluator,
   buildCrossSessionMonitor,
+  hasSubstantiveCodeChange,
+  resolveGateKind,
 } from './evaluator.js';
 import { PromptPipeline } from './prompt-pipeline.js';
 import { computeRatioBreakdown, resolveRoleForPhase } from './routing.js';
@@ -3790,6 +3793,8 @@ export class OrchestratorService {
     pipelineId: string;
     name: string;
     command: string;
+    /** v2.2.0：显式声明门禁分层（build / regression / functional / check）；不传时按名称与命令自动推断 */
+    kind?: GateKind;
     timeoutMs?: number;
     /** v1.0.0 DAG：该次门禁依赖的前置节点 ID（通常为触发门禁的子 Agent） */
     parentNodeIds?: string[];
@@ -3797,6 +3802,7 @@ export class OrchestratorService {
     targetAgentIds?: string[];
   }): Promise<GateCheckResult> {
     const pipeline = this.requirePipeline(input.pipelineId);
+    const gateKind = inferGateKind(input.name, input.command, input.kind);
     const targetAgentIds = Array.from(
       new Set(
         [...(input.targetAgentIds ?? []), ...(input.parentNodeIds ?? [])]
@@ -3836,10 +3842,12 @@ export class OrchestratorService {
     if (targetAgentIds.length > 0) {
       result = { ...result, targetAgentIds: [...targetAgentIds] };
     }
+    result = { ...result, kind: gateKind };
     pipeline.gates.push(result);
     const gateHistoryEntry: NonNullable<PipelineRecord['gateHistory']>[number] = {
       id: result.id,
       command: input.command,
+      kind: gateKind,
       passed: result.passed,
       exitCode: result.exitCode,
       durationMs: result.durationMs,
@@ -4174,6 +4182,11 @@ export class OrchestratorService {
       cfg.profiles.find((p) => p.id === pipeline.profileId) ?? cfg.profiles[0];
     const ratio = computeRatioBreakdown(pipeline, agents, profile);
     const baseDigest = synthesizePipelineDigest({ pipeline, agents, ratio });
+    // v2.2.0：门禁分层统计与防伪门禁提示（有门禁时展示分层计数；有代码改动却缺回归/功能验收时附提示）
+    const gateTierDigest = this.buildGateTierDigest(pipeline, agents);
+    const digestWithGateTier = gateTierDigest
+      ? `${baseDigest}\n${gateTierDigest}`
+      : baseDigest;
     // v1.6.0：全员互知人名——摘要中带出内部主（项目经理-Max）与各子 Agent 拟人化名称
     const rosterSection = formatTeamRosterDigestSection(pipeline, agents);
     const report = pipeline.pendingHostReport;
@@ -4214,8 +4227,46 @@ export class OrchestratorService {
       const clipped = bossMemory.slice(0, budget);
       return `${base}${reportSection}${sectionHeader}${clipped}`;
     };
-    if (!bossMemory && !reportSection) return `${baseDigest}${rosterSection}`;
-    return `${composeBoss(baseDigest)}${rosterSection}`;
+    if (!bossMemory && !reportSection) return `${digestWithGateTier}${rosterSection}`;
+    return `${composeBoss(digestWithGateTier)}${rosterSection}`;
+  }
+
+  /** v2.2.0：生成紧凑的门禁分层统计与防伪门禁提示（纯字符串拼接，0 Token） */
+  private buildGateTierDigest(
+    pipeline: PipelineRecord,
+    agents: AgentRunRecord[],
+  ): string {
+    const gates = pipeline.gates ?? [];
+    const lines: string[] = [];
+    const passedByKind: Record<GateKind, number> = {
+      build: 0,
+      regression: 0,
+      functional: 0,
+      check: 0,
+    };
+    for (const gate of gates) {
+      if (!gate.passed) continue;
+      passedByKind[resolveGateKind(gate)] += 1;
+    }
+    if (gates.length > 0) {
+      const parts = [
+        `构建 ${passedByKind.build}`,
+        `历史回归 ${passedByKind.regression}`,
+        `功能验收 ${passedByKind.functional}`,
+      ];
+      if (passedByKind.check > 0) parts.push(`基础检查 ${passedByKind.check}`);
+      lines.push(`- 门禁分层：${parts.join(' · ')}`);
+    }
+    if (hasSubstantiveCodeChange(agents)) {
+      const verified =
+        passedByKind.regression > 0 || passedByKind.functional > 0;
+      if (!verified) {
+        lines.push(
+          '- ⚠️ 已有代码改动但尚未通过历史回归或功能验收（禁止仅凭 build 宣称完成）',
+        );
+      }
+    }
+    return lines.join('\n');
   }
 
   getAgentDigest(agentId: string): string {
